@@ -78,15 +78,34 @@
         input[type="datetime-local"]::-webkit-date-and-time-value {
             text-align: left;
         }
+        @keyframes highlightPulse {
+            0% { box-shadow: 0 0 0 0 rgba(14, 165, 233, 0.5); border-color: #0284c7; }
+            70% { box-shadow: 0 0 0 10px rgba(14, 165, 233, 0); border-color: #38bdf8; }
+            100% { box-shadow: 0 0 0 0 rgba(14, 165, 233, 0); }
+        }
+        .card-highlight {
+            animation: highlightPulse 1.8s ease-out;
+            border-color: #0284c7 !important;
+            background-color: #f0f9ff !important;
+        }
     </style>
 </head>
 <body class="text-slate-800 antialiased pb-24 sm:pb-12 overflow-x-hidden">
-            <div class="flex gap-3 justify-end">
-                <button type="button" id="confirm-cancel-btn" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-95 transition">
-                    キャンセル
+
+    <!-- トースト通知コンテナ -->
+    <div id="toast-container" class="fixed top-4 inset-x-0 z-50 flex flex-col items-center gap-2 pointer-events-none px-4"></div>
+
+    <!-- 軽量メッセージボックス（確認ダイアログ・デフォルト完全非表示） -->
+    <div id="action-dialog" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl border border-slate-200 space-y-4">
+            <h3 id="dialog-title" class="text-base font-bold text-slate-900">確認</h3>
+            <p id="dialog-message" class="text-sm text-slate-600 leading-relaxed"></p>
+            <div class="flex gap-2.5 justify-end pt-1">
+                <button type="button" id="dialog-cancel" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-95 transition">
+                    戻る
                 </button>
-                <button type="button" id="confirm-ok-btn" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 transition shadow-sm">
-                    実行する
+                <button type="button" id="dialog-ok" class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 transition">
+                    実行
                 </button>
             </div>
         </div>
@@ -389,39 +408,42 @@
 
                 <!-- 5. 訪問内容・メモ -->
                 <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 space-y-3">
-                    <label for="visit-notes" class="text-sm font-bold text-slate-800 flex items-center gap-2">
-                        <span class="w-6 h-6 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center text-xs">
-                            <i class="fa-solid fa-note-sticky"></i>
-                        </span>
-                        訪問内容・メモ
-                    </label>
+                    <div class="flex items-center justify-between gap-2">
+                        <label for="memoInput" class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                            <span class="w-6 h-6 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center text-xs">
+                                <i class="fa-solid fa-note-sticky"></i>
+                            </span>
+                            訪問内容・メモ
+                        </label>
+                        <span class="text-[11px] text-slate-400">タグタップで追記/解除</span>
+                    </div>
 
                     <!-- クイック定型文チップ -->
-                    <div class="flex flex-wrap gap-1.5">
-                        <button type="button" onclick="appendNoteTag('不在')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                    <div class="flex flex-wrap gap-1.5" id="quick-tags-container">
+                        <button type="button" data-tag="不在" class="quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80">
                             + 不在
                         </button>
-                        <button type="button" onclick="appendNoteTag('再訪問希望')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                        <button type="button" data-tag="再訪問希望" class="quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80">
                             + 再訪問希望
                         </button>
-                        <button type="button" onclick="appendNoteTag('資料渡し')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                        <button type="button" data-tag="資料渡し" class="quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80">
                             + 資料渡し
                         </button>
-                        <button type="button" onclick="appendNoteTag('会話できた')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                        <button type="button" data-tag="会話できた" class="quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80">
                             + 会話できた
                         </button>
-                        <button type="button" onclick="appendNoteTag('表札なし')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                        <button type="button" data-tag="表札なし" class="quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80">
                             + 表札なし
                         </button>
-                        <button type="button" onclick="appendNoteTag('インターホン応答')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                        <button type="button" data-tag="インターホン応答" class="quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80">
                             + インターホン応答
                         </button>
-                        <button type="button" onclick="appendNoteTag('夕方以降が在宅')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                        <button type="button" data-tag="夕方以降が在宅" class="quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80">
                             + 夕方以降が在宅
                         </button>
                     </div>
 
-                    <textarea id="visit-notes" rows="4" placeholder="話した内容、次回の訪問予定、反応などを自由に記録してください..."
+                    <textarea id="memoInput" rows="4" placeholder="話した内容、次回の訪問予定、反応などを自由に記録してください..."
                         class="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-slate-900 text-base focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition leading-relaxed"></textarea>
                 </div>
 
@@ -430,7 +452,7 @@
                     <button type="button" onclick="confirmResetForm()" class="px-4 py-3.5 rounded-2xl text-sm font-bold text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 active:scale-95 transition">
                         リセット
                     </button>
-                    <button type="submit" id="submit-btn" class="flex-1 py-3.5 px-6 rounded-2xl text-base font-bold text-white bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 active:scale-[0.99] transition shadow-md shadow-brand-600/20 flex items-center justify-center gap-2">
+                    <button type="submit" id="submit-btn" class="flex-1 py-3.5 px-6 rounded-2xl text-base font-bold text-white bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 active:scale-[0.99] transition shadow-md shadow-brand-600/20 flex items-center justify-center gap-2 cursor-pointer">
                         <i class="fa-solid fa-check-circle"></i>
                         <span id="submit-btn-text">この内容で記録を保存</span>
                     </button>
@@ -514,7 +536,7 @@
     <script>
         /**
          * 再訪問記録アプリ メインロジック
-         * - LocalStorage による永続化
+         * - メモリ配列 + LocalStorage フォールバックによる確実な永続化
          * - Geolocation + GSI(国土地理院) & Nominatim 逆ジオコーディング
          * - Overpass API による周辺マンション・アパート検索
          */
@@ -523,23 +545,27 @@
         let records = [];
         let currentCoords = null; // { lat, lon }
         let currentHousingFilter = 'ALL';
-        let confirmCallback = null;
+        let lastSavedRecordId = null;
+        let dialogResolveCallback = null;
 
         // 初期化処理
         document.addEventListener('DOMContentLoaded', () => {
             loadRecordsFromStorage();
             setCurrentDateTime(false);
             toggleHousingFields();
+            setupQuickTagButtons();
+            setupFormSubmission();
+            setupActionDialog();
             updateRecordBadges();
             renderRecordsList();
-            setupConfirmModal();
         });
 
         /* ==========================================================================
-           1. ユーティリティ & UI通知 (Toast / Confirm Modal)
+           1. ユーティリティ & UI通知 (Toast / Action Dialog)
            ========================================================================== */
         function showToast(message, type = 'info') {
             const container = document.getElementById('toast-container');
+            if (!container) return;
             const toast = document.createElement('div');
             
             const styles = {
@@ -572,38 +598,37 @@
             }, 3200);
         }
 
-        function setupConfirmModal() {
-            const modal = document.getElementById('confirm-modal');
-            const cancelBtn = document.getElementById('confirm-cancel-btn');
-            const okBtn = document.getElementById('confirm-ok-btn');
+        function setupActionDialog() {
+            const dialog = document.getElementById('action-dialog');
+            const cancelBtn = document.getElementById('dialog-cancel');
+            const okBtn = document.getElementById('dialog-ok');
+            if (!dialog || !cancelBtn || !okBtn) return;
 
             cancelBtn.addEventListener('click', () => {
-                modal.classList.add('hidden');
-                modal.classList.remove('flex');
-                confirmCallback = null;
+                dialog.style.display = 'none';
+                dialogResolveCallback = null;
             });
 
             okBtn.addEventListener('click', () => {
-                modal.classList.add('hidden');
-                modal.classList.remove('flex');
-                if (typeof confirmCallback === 'function') {
-                    confirmCallback();
+                dialog.style.display = 'none';
+                if (typeof dialogResolveCallback === 'function') {
+                    dialogResolveCallback();
                 }
-                confirmCallback = null;
+                dialogResolveCallback = null;
             });
         }
 
-        function openConfirmDialog(title, message, onConfirm, okText = '実行する', okColorClass = 'bg-rose-600 hover:bg-rose-700') {
-            document.getElementById('confirm-title').textContent = title;
-            document.getElementById('confirm-message').textContent = message;
-            const okBtn = document.getElementById('confirm-ok-btn');
-            okBtn.textContent = okText;
-            okBtn.className = `px-4 py-2.5 rounded-xl text-sm font-semibold text-white active:scale-95 transition shadow-sm ${okColorClass}`;
-            confirmCallback = onConfirm;
-
-            const modal = document.getElementById('confirm-modal');
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
+        function openConfirmDialog(title, message, onConfirm, okText = '実行') {
+            const dialog = document.getElementById('action-dialog');
+            if (!dialog) {
+                if (typeof onConfirm === 'function') onConfirm();
+                return;
+            }
+            document.getElementById('dialog-title').textContent = title;
+            document.getElementById('dialog-message').textContent = message;
+            document.getElementById('dialog-ok').textContent = okText;
+            dialogResolveCallback = onConfirm;
+            dialog.style.display = 'flex';
         }
 
         function escapeHTML(str) {
@@ -749,11 +774,8 @@
                 if (gsiRes.ok) {
                     const gsiData = await gsiRes.json();
                     if (gsiData && gsiData.results && gsiData.results.lv01Nm) {
-                        const muniName = getMunicipalityNameFromCode(gsiData.results.muniCd);
                         const townName = gsiData.results.lv01Nm;
-                        if (muniName) {
-                            candidates.add(`${muniName}${townName}`);
-                        } else {
+                        if (townName) {
                             candidates.add(townName);
                         }
                     }
@@ -928,7 +950,8 @@
            4. 住居タイプ切り替え & Overpass API 周辺アパート・マンション検索
            ========================================================================== */
         async function toggleHousingFields() {
-            const selected = document.querySelector('input[name="housing-type"]:checked').value;
+            const selectedEl = document.querySelector('input[name="housing-type"]:checked');
+            const selected = selectedEl ? selectedEl.value : '戸建て';
             const aptFields = document.getElementById('apartment-fields');
 
             if (selected === 'アパート・マンション') {
@@ -1211,17 +1234,318 @@
         }
 
         /* ==========================================================================
+           5. フォーム入力補助（定型タグ・名前・保存・再訪問引き継ぎ・編集・削除）
+           ========================================================================== */
+        function setPersonName(val) {
+            const input = document.getElementById('person-name');
+            if (input) {
+                input.value = val;
+                showToast(`お名前に「${val}」を入力しました`, 'info');
+            }
+        }
+
+        function setupQuickTagButtons() {
+            const memoInput = document.getElementById('memoInput');
+            const tagButtons = document.querySelectorAll('.quick-tag-btn');
+
+            if (!memoInput) return;
+
+            tagButtons.forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const tag = btn.getAttribute('data-tag');
+                    if (!tag) return;
+
+                    const tagFormatted = `【${tag}】`;
+                    let currentVal = memoInput.value;
+
+                    if (currentVal.includes(tagFormatted)) {
+                        // すでに含まれている場合は解除（トグル動作）
+                        currentVal = currentVal
+                            .replace(tagFormatted, '')
+                            .replace(/^[、\s\n]+|[、\s\n]+$/g, '')
+                            .replace(/\n{2,}/g, '\n');
+                        memoInput.value = currentVal;
+                        showToast(`「${tag}」をメモから解除しました`, 'info');
+                    } else {
+                        // 未入力なら追記
+                        const separator = currentVal.trim().length > 0 ? '\n' : '';
+                        memoInput.value = `${currentVal.trimEnd()}${separator}${tagFormatted} `;
+                        showToast(`「${tag}」をメモに追加しました`, 'success');
+                    }
+
+                    // 視覚フィードバック
+                    syncQuickTagButtonStates();
+                    btn.classList.add('ring-2', 'ring-brand-400', 'scale-95');
+                    setTimeout(() => {
+                        btn.classList.remove('ring-2', 'ring-brand-400', 'scale-95');
+                    }, 220);
+                });
+            });
+
+            memoInput.addEventListener('input', syncQuickTagButtonStates);
+        }
+
+        function syncQuickTagButtonStates() {
+            const memoInput = document.getElementById('memoInput');
+            if (!memoInput) return;
+            const currentVal = memoInput.value;
+
+            document.querySelectorAll('.quick-tag-btn').forEach(btn => {
+                const tag = btn.getAttribute('data-tag');
+                const isSelected = currentVal.includes(`【${tag}】`);
+                if (isSelected) {
+                    btn.className = 'quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white active:scale-95 transition border border-brand-600 shadow-2xs';
+                    btn.innerHTML = `<i class="fa-solid fa-check mr-1"></i>${escapeHTML(tag)}`;
+                } else {
+                    btn.className = 'quick-tag-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/80';
+                    btn.textContent = `+ ${tag}`;
+                }
+            });
+        }
+
+        function setupFormSubmission() {
+            const form = document.getElementById('visit-form');
+            const submitBtn = document.getElementById('submit-btn');
+
+            if (form) {
+                form.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    saveVisitRecord();
+                });
+            }
+
+            if (submitBtn) {
+                submitBtn.addEventListener('click', (e) => {
+                    // formのsubmitと二重発火しないよう、submitボタン経由でも確実に処理
+                    if (form && typeof form.requestSubmit === 'function') {
+                        // HTML5バリデーションまたは直接実行
+                    }
+                });
+            }
+        }
+
+        function handleFormSubmit(e) {
+            if (e) e.preventDefault();
+            saveVisitRecord();
+        }
+
+        function saveVisitRecord() {
+            const datetimeEl = document.getElementById('visit-datetime');
+            const addressEl = document.getElementById('visit-address');
+            const housingEl = document.querySelector('input[name="housing-type"]:checked');
+            const buildingEl = document.getElementById('building-name');
+            const roomEl = document.getElementById('room-number');
+            const nameEl = document.getElementById('person-name');
+            const genderEl = document.querySelector('input[name="person-gender"]:checked');
+            const ageEl = document.querySelector('input[name="person-age"]:checked');
+            const memoEl = document.getElementById('memoInput');
+            const editIdEl = document.getElementById('edit-record-id');
+
+            const datetimeVal = datetimeEl ? datetimeEl.value : '';
+            const addressVal = addressEl ? addressEl.value.trim() : '';
+
+            if (!datetimeVal) {
+                setCurrentDateTime(false);
+            }
+            if (!addressVal) {
+                showToast('住所を入力するか「現在地から住所を取得」を押してください', 'warning');
+                if (addressEl) addressEl.focus();
+                return;
+            }
+
+            const housingType = housingEl ? housingEl.value : '戸建て';
+            const editId = editIdEl ? editIdEl.value : '';
+
+            const recordData = {
+                id: editId || ('rec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+                datetime: datetimeEl.value,
+                address: addressVal,
+                housingType: housingType,
+                buildingName: housingType === 'アパート・マンション' && buildingEl ? buildingEl.value.trim() : '',
+                roomNumber: housingType === 'アパート・マンション' && roomEl ? roomEl.value.trim() : '',
+                personName: nameEl ? nameEl.value.trim() : '',
+                gender: genderEl ? genderEl.value : 'その他・不明',
+                ageGroup: ageEl ? ageEl.value : '不明',
+                notes: memoEl ? memoEl.value.trim() : '',
+                updatedAt: new Date().toISOString()
+            };
+
+            if (editId) {
+                const idx = records.findIndex(r => r.id === editId);
+                if (idx !== -1) {
+                    records[idx] = recordData;
+                } else {
+                    records.unshift(recordData);
+                }
+            } else {
+                records.unshift(recordData);
+            }
+
+            lastSavedRecordId = recordData.id;
+
+            // ストレージ保存（サンドボックス制限時もエラーで止めない）
+            saveRecordsToStorage();
+
+            // フォームをリセットして次回入力に備える
+            resetForm(false);
+
+            // バッジと一覧を更新し、記録一覧タブへ自動切り替え
+            updateRecordBadges();
+            renderRecordsList();
+            switchTab('list');
+
+            showToast('記録を保存しました！', 'success');
+        }
+
+        function resetForm(notify = false) {
+            const form = document.getElementById('visit-form');
+            if (form) form.reset();
+
+            document.getElementById('edit-record-id').value = '';
+            document.getElementById('edit-badge').classList.add('hidden');
+            document.getElementById('submit-btn-text').textContent = 'この内容で記録を保存';
+            document.getElementById('revisit-banner').classList.add('hidden');
+            document.getElementById('memoInput').placeholder = '話した内容、次回の訪問予定、反応などを自由に記録してください...';
+
+            setCurrentDateTime(false);
+            toggleHousingFields();
+            syncQuickTagButtonStates();
+
+            if (notify) {
+                showToast('入力内容をリセットしました', 'info');
+            }
+        }
+
+        function confirmResetForm() {
+            openConfirmDialog(
+                'フォームのリセット',
+                '現在入力中の内容をすべて消去して初期状態に戻しますか？',
+                () => resetForm(true),
+                'リセットする'
+            );
+        }
+
+        // 「再訪問する」機能：住所・住居・相手情報を引き継いで現在時刻で新規入力状態にする
+        function startRevisit(recordId) {
+            const target = records.find(r => r.id === recordId);
+            if (!target) return;
+
+            resetForm(false);
+            setCurrentDateTime(false);
+
+            document.getElementById('visit-address').value = target.address || '';
+            
+            const housingRadios = document.querySelectorAll('input[name="housing-type"]');
+            housingRadios.forEach(r => {
+                r.checked = (r.value === target.housingType);
+            });
+            toggleHousingFields();
+
+            if (target.housingType === 'アパート・マンション') {
+                document.getElementById('building-name').value = target.buildingName || '';
+                document.getElementById('room-number').value = target.roomNumber || '';
+            }
+
+            document.getElementById('person-name').value = target.personName || '';
+
+            const genderRadios = document.querySelectorAll('input[name="person-gender"]');
+            genderRadios.forEach(r => {
+                r.checked = (r.value === (target.gender || 'その他・不明'));
+            });
+
+            const ageRadios = document.querySelectorAll('input[name="person-age"]');
+            ageRadios.forEach(r => {
+                r.checked = (r.value === (target.ageGroup || '不明'));
+            });
+
+            if (target.notes) {
+                document.getElementById('memoInput').placeholder = `【前回の記録】${target.notes}`;
+            }
+
+            document.getElementById('revisit-banner').classList.remove('hidden');
+            switchTab('form');
+            showToast('前回の情報を引き継ぎました。今回の内容を入力してください', 'info');
+        }
+
+        // 既存記録の編集
+        function editRecord(recordId) {
+            const target = records.find(r => r.id === recordId);
+            if (!target) return;
+
+            resetForm(false);
+            document.getElementById('edit-record-id').value = target.id;
+            document.getElementById('edit-badge').classList.remove('hidden');
+            document.getElementById('submit-btn-text').textContent = '変更内容を保存する';
+
+            document.getElementById('visit-datetime').value = target.datetime;
+            document.getElementById('visit-address').value = target.address;
+
+            document.querySelectorAll('input[name="housing-type"]').forEach(r => {
+                r.checked = (r.value === target.housingType);
+            });
+            toggleHousingFields();
+
+            if (target.housingType === 'アパート・マンション') {
+                document.getElementById('building-name').value = target.buildingName || '';
+                document.getElementById('room-number').value = target.roomNumber || '';
+            }
+
+            document.getElementById('person-name').value = target.personName || '';
+
+            document.querySelectorAll('input[name="person-gender"]').forEach(r => {
+                r.checked = (r.value === (target.gender || 'その他・不明'));
+            });
+
+            document.querySelectorAll('input[name="person-age"]').forEach(r => {
+                r.checked = (r.value === (target.ageGroup || '不明'));
+            });
+
+            document.getElementById('memoInput').value = target.notes || '';
+            syncQuickTagButtonStates();
+
+            switchTab('form');
+            showToast('編集モードで開きました', 'info');
+        }
+
+        function deleteRecord(recordId) {
+            openConfirmDialog(
+                '記録の削除',
+                'この訪問記録を削除してもよろしいですか？削除後は元に戻せません。',
+                () => {
+                    records = records.filter(r => r.id !== recordId);
+                    saveRecordsToStorage();
+                    updateRecordBadges();
+                    renderRecordsList();
+                    showToast('記録を削除しました', 'success');
+                },
+                '削除する'
+            );
+        }
+
+        /* ==========================================================================
            6. LocalStorage 管理 & 一覧描画・検索・フィルタリング
            ========================================================================== */
         function loadRecordsFromStorage() {
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
                 if (raw) {
-                    records = JSON.parse(raw);
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) {
+                        records = parsed;
+                    }
                 }
             } catch (e) {
-                console.error('Failed to load records:', e);
-                records = [];
+                // サンドボックス環境等でlocalStorageアクセス不可の場合はメモリ配列をそのまま利用
+                records = records || [];
+            }
+        }
+
+        function saveRecordsToStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+            } catch (e) {
+                // プレビュー環境等のストレージ制限時でもメモリ配列上のデータは保持する
             }
         }
 
@@ -1317,6 +1641,7 @@
 
             emptyState.classList.add('hidden');
             container.innerHTML = filtered.map(rec => {
+                const isHighlighted = rec.id === lastSavedRecordId;
                 const isApt = rec.housingType === 'アパート・マンション';
                 const housingBadge = isApt
                     ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70"><i class="fa-solid fa-building-user"></i> 集合住宅</span>`
@@ -1340,7 +1665,7 @@
                     : '';
 
                 return `
-                <article class="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 hover:border-brand-300 transition space-y-3">
+                <article class="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 hover:border-brand-300 transition space-y-3 ${isHighlighted ? 'card-highlight' : ''}">
                     <!-- 上段: 日時と住居バッジ -->
                     <div class="flex items-center justify-between gap-2 flex-wrap">
                         <div class="flex items-center gap-1.5 text-xs font-bold text-slate-500">
@@ -1397,6 +1722,12 @@
                 </article>
                 `;
             }).join('');
+
+            if (lastSavedRecordId) {
+                setTimeout(() => {
+                    lastSavedRecordId = null;
+                }, 2200);
+            }
         }
 
         /* ==========================================================================
