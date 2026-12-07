@@ -3,6 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="再訪問記録">
     <title>再訪問記録アプリ | Field Visit Tracker</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -61,23 +64,23 @@
             -ms-overflow-style: none;
             scrollbar-width: none;
         }
+        /* iPhone Safariでのdatetime-local横はみ出し完全防止 */
+        input[type="datetime-local"] {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+            -webkit-appearance: none;
+            appearance: none;
+            display: block;
+            min-height: 48px;
+        }
+        input[type="datetime-local"]::-webkit-date-and-time-value {
+            text-align: left;
+        }
     </style>
 </head>
-<body class="text-slate-800 antialiased pb-24 sm:pb-12">
-
-    <!-- トースト通知エリア (alertの代替) -->
-    <div id="toast-container" class="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-11/12 max-w-md pointer-events-none flex flex-col gap-2"></div>
-
-    <!-- 削除・リセット確認モーダル (confirmの代替) -->
-    <div id="confirm-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4 transition-opacity">
-        <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 transform transition-all scale-95" id="confirm-modal-box">
-            <div class="flex items-center gap-3 text-amber-600 mb-3">
-                <div class="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
-                    <i class="fa-solid fa-triangle-exclamation text-lg"></i>
-                </div>
-                <h3 class="text-lg font-bold text-slate-900" id="confirm-title">確認</h3>
-            </div>
-            <p class="text-sm text-slate-600 mb-6 leading-relaxed" id="confirm-message">この操作を実行してもよろしいですか？</p>
+<body class="text-slate-800 antialiased pb-24 sm:pb-12 overflow-x-hidden">
             <div class="flex gap-3 justify-end">
                 <button type="button" id="confirm-cancel-btn" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-95 transition">
                     キャンセル
@@ -150,21 +153,23 @@
                 <input type="hidden" id="edit-record-id" value="">
 
                 <!-- 1. 訪問日時 -->
-                <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 space-y-3">
-                    <div class="flex items-center justify-between">
-                        <label for="visit-datetime" class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 space-y-3 overflow-hidden min-w-0">
+                    <div class="flex items-center justify-between gap-2">
+                        <label for="visit-datetime" class="text-sm font-bold text-slate-800 flex items-center gap-2 shrink-0">
                             <span class="w-6 h-6 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center text-xs">
                                 <i class="fa-regular fa-clock"></i>
                             </span>
                             訪問した日時 <span class="text-rose-500 text-xs">*</span>
                         </label>
-                        <button type="button" onclick="setCurrentDateTime(true)" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-brand-50 text-brand-700 hover:bg-brand-100 active:scale-95 transition">
+                        <button type="button" onclick="setCurrentDateTime(true)" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-brand-50 text-brand-700 hover:bg-brand-100 active:scale-95 transition shrink-0">
                             <i class="fa-solid fa-arrows-rotate"></i>
                             現在時刻に更新
                         </button>
                     </div>
-                    <input type="datetime-local" id="visit-datetime" required
-                        class="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-slate-900 font-medium text-base focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition">
+                    <div class="w-full min-w-0 overflow-hidden">
+                        <input type="datetime-local" id="visit-datetime" required
+                            class="w-full max-w-full min-w-0 px-3.5 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-slate-900 font-medium text-base focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition">
+                    </div>
                 </div>
 
                 <!-- 2. 住所・現在地取得 -->
@@ -402,11 +407,14 @@
                         <button type="button" onclick="appendNoteTag('資料渡し')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
                             + 資料渡し
                         </button>
-                        <button type="button" onclick="appendNoteTag('検討中')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
-                            + 検討中
+                        <button type="button" onclick="appendNoteTag('会話できた')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                            + 会話できた
                         </button>
-                        <button type="button" onclick="appendNoteTag('インターホン対応')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
-                            + インターホン対応
+                        <button type="button" onclick="appendNoteTag('表札なし')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                            + 表札なし
+                        </button>
+                        <button type="button" onclick="appendNoteTag('インターホン応答')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
+                            + インターホン応答
                         </button>
                         <button type="button" onclick="appendNoteTag('夕方以降が在宅')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 active:scale-95 transition border border-slate-200/70">
                             + 夕方以降が在宅
@@ -663,10 +671,20 @@
         /* ==========================================================================
            3. 位置情報取得 & 逆ジオコーディング (住所候補取得)
            ========================================================================== */
-        function fetchCurrentLocation() {
+        function getCurrentPositionAsync(options = { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }) {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error('NOT_SUPPORTED'));
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(resolve, reject, options);
+            });
+        }
+
+        async function fetchCurrentLocation(autoTriggeredByHousing = false) {
             if (!navigator.geolocation) {
                 showToast('お使いのブラウザは位置情報取得に対応していません', 'error');
-                return;
+                return false;
             }
 
             const btn = document.getElementById('btn-get-location');
@@ -677,35 +695,32 @@
             icon.className = 'fa-solid fa-spinner fa-spin';
             text.textContent = '位置情報を取得中...';
 
-            navigator.geolocation.getCurrentPosition(
-                async (position) => {
-                    const lat = position.coords.latitude;
-                    const lon = position.coords.longitude;
-                    currentCoords = { lat, lon };
-                    
-                    await resolveAddressAndBuildings(lat, lon);
-                    
-                    btn.disabled = false;
-                    icon.className = 'fa-solid fa-location-crosshairs';
-                    text.textContent = '現在地から住所を取得';
-                },
-                (error) => {
-                    btn.disabled = false;
-                    icon.className = 'fa-solid fa-location-crosshairs';
-                    text.textContent = '現在地から住所を取得';
-
-                    let msg = '位置情報の取得に失敗しました。';
-                    if (error.code === error.PERMISSION_DENIED) {
-                        msg = '位置情報の利用が許可されていません。ブラウザの設定を確認するか「デモ位置」をお試しください。';
-                    } else if (error.code === error.POSITION_UNAVAILABLE) {
-                        msg = '現在地の位置情報を特定できませんでした。';
-                    } else if (error.code === error.TIMEOUT) {
-                        msg = '位置情報の取得がタイムアウトしました。';
-                    }
-                    showToast(msg, 'error');
-                },
-                { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-            );
+            try {
+                const position = await getCurrentPositionAsync();
+                const lat = position.coords.latitude;
+                const lon = position.coords.longitude;
+                currentCoords = { lat, lon };
+                
+                await resolveAddressAndBuildings(lat, lon, autoTriggeredByHousing);
+                return true;
+            } catch (error) {
+                let msg = '位置情報の取得に失敗しました。';
+                if (error.message === 'NOT_SUPPORTED') {
+                    msg = 'お使いのブラウザは位置情報取得に対応していません。';
+                } else if (error.code === error.PERMISSION_DENIED) {
+                    msg = '位置情報の利用が許可されていません。ブラウザの設定を確認するか「デモ位置」をお試しください。';
+                } else if (error.code === error.POSITION_UNAVAILABLE) {
+                    msg = '現在地の位置情報を特定できませんでした。';
+                } else if (error.code === error.TIMEOUT) {
+                    msg = '位置情報の取得がタイムアウトしました。';
+                }
+                showToast(msg, 'error');
+                return false;
+            } finally {
+                btn.disabled = false;
+                icon.className = 'fa-solid fa-location-crosshairs';
+                text.textContent = '現在地から住所を取得';
+            }
         }
 
         // デモ用位置情報（大阪市西区江戸堀周辺）
@@ -713,11 +728,11 @@
             const demoLat = 34.6889;
             const demoLon = 135.4955;
             currentCoords = { lat: demoLat, lon: demoLon };
-            showToast('サンプル座標（大阪市西区周辺）で住所と建物を検索します', 'info');
-            await resolveAddressAndBuildings(demoLat, demoLon);
+            showToast('サンプル座標（大阪市西区周辺）で住所と集合住宅を検索します', 'info');
+            await resolveAddressAndBuildings(demoLat, demoLon, false);
         }
 
-        async function resolveAddressAndBuildings(lat, lon) {
+        async function resolveAddressAndBuildings(lat, lon, forceSearchBuildings = false) {
             const candidatesBox = document.getElementById('address-candidates-box');
             const candidatesList = document.getElementById('address-candidates-list');
             const coordsDisplay = document.getElementById('coords-display');
@@ -777,8 +792,11 @@
             const candidateArray = Array.from(candidates);
 
             if (candidateArray.length > 0) {
-                // 最初の候補を自動入力しつつ、他の候補も選べるように表示
-                document.getElementById('visit-address').value = candidateArray[0];
+                // 住所欄が空欄、または自動入力の更新時に候補を反映
+                const addrInput = document.getElementById('visit-address');
+                if (!addrInput.value.trim() || !forceSearchBuildings) {
+                    addrInput.value = candidateArray[0];
+                }
 
                 candidateArray.forEach((addr, idx) => {
                     const btn = document.createElement('button');
@@ -798,67 +816,17 @@
                     };
                     candidatesList.appendChild(btn);
                 });
-                showToast('現在地の住所を取得しました', 'success');
+                if (!forceSearchBuildings) {
+                    showToast('現在地の住所を取得しました', 'success');
+                }
             } else {
                 candidatesList.innerHTML = `<p class="text-xs text-rose-600 py-1">住所候補が見つかりませんでした。手動で入力してください。</p>`;
             }
 
-            // 同時に周辺建物もバックグラウンド検索しておく
-            await searchNearbyBuildings(true);
-        }
-
-        // 主要な市区町村コード簡易マッピング（GSI API補完用）
-        function getMunicipalityNameFromCode(muniCd) {
-            if (!muniCd) return '';
-            const map = {
-                '27106': '大阪府大阪市西区',
-                '27102': '大阪府大阪市都島区',
-                '27103': '大阪府大阪市福島区',
-                '27104': '大阪府大阪市此花区',
-                '27107': '大阪府大阪市港区',
-                '27108': '大阪府大阪市大正区',
-                '27109': '大阪府大阪市天王寺区',
-                '27111': '大阪府大阪市浪速区',
-                '27113': '大阪府大阪市西淀川区',
-                '27114': '大阪府大阪市東淀川区',
-                '27115': '大阪府大阪市東成区',
-                '27116': '大阪府大阪市生野区',
-                '27117': '大阪府大阪市旭区',
-                '27118': '大阪府大阪市城東区',
-                '27119': '大阪府大阪市阿倍野区',
-                '27120': '大阪府大阪市住吉区',
-                '27121': '大阪府大阪市東住吉区',
-                '27122': '大阪府大阪市西成区',
-                '27123': '大阪府大阪市淀川区',
-                '27124': '大阪府大阪市鶴見区',
-                '27125': '大阪府大阪市住之江区',
-                '27126': '大阪府大阪市平野区',
-                '27127': '大阪府大阪市北区',
-                '27128': '大阪府大阪市中央区',
-                '13101': '東京都千代田区',
-                '13102': '東京都中央区',
-                '13103': '東京都港区',
-                '13104': '東京都新宿区',
-                '13113': '東京都渋谷区'
-            };
-            return map[String(muniCd)] || '';
-        }
-
-        /* ==========================================================================
-           4. 住居タイプ切り替え & Overpass API 周辺建物検索
-           ========================================================================== */
-        function toggleHousingFields() {
-            const selected = document.querySelector('input[name="housing-type"]:checked').value;
-            const aptFields = document.getElementById('apartment-fields');
-
-            if (selected === 'アパート・マンション') {
-                aptFields.classList.add('open');
-                // 座標が取得済みでまだ建物検索していない場合は自動実行
-                if (currentCoords && document.getElementById('building-candidates-list').children.length === 0) {
-                    searchNearbyBuildings(true);
-                }
-            } else {
-                aptFields.classList.remove('open');
+            // アパート・マンションが選択されている場合は周辺集合住宅も検索
+            const housingType = document.querySelector('input[name="housing-type"]:checked').value;
+            if (housingType === 'アパート・マンション' || forceSearchBuildings) {
+                await searchNearbyBuildings(false);
             }
         }
 
@@ -957,98 +925,182 @@
         }
 
         /* ==========================================================================
-           5. フォーム補助 & 保存・編集・再訪問引き継ぎ処理
+           4. 住居タイプ切り替え & Overpass API 周辺アパート・マンション検索
            ========================================================================== */
-        function setPersonName(val) {
-            document.getElementById('person-name').value = val;
-        }
+        async function toggleHousingFields() {
+            const selected = document.querySelector('input[name="housing-type"]:checked').value;
+            const aptFields = document.getElementById('apartment-fields');
 
-        function appendNoteTag(tag) {
-            const textarea = document.getElementById('visit-notes');
-            const current = textarea.value.trim();
-            if (!current) {
-                textarea.value = `【${tag}】`;
-            } else {
-                textarea.value = `${current} 【${tag}】`;
-            }
-            textarea.focus();
-        }
-
-        function handleFormSubmit(e) {
-            e.preventDefault();
-
-            const editId = document.getElementById('edit-record-id').value;
-            const datetime = document.getElementById('visit-datetime').value;
-            const address = document.getElementById('visit-address').value.trim();
-            const housingType = document.querySelector('input[name="housing-type"]:checked').value;
-            const buildingName = housingType === 'アパート・マンション' ? document.getElementById('building-name').value.trim() : '';
-            const roomNumber = housingType === 'アパート・マンション' ? document.getElementById('room-number').value.trim() : '';
-            const personName = document.getElementById('person-name').value.trim();
-            const gender = document.querySelector('input[name="person-gender"]:checked').value;
-            const ageGroup = document.querySelector('input[name="person-age"]:checked').value;
-            const notes = document.getElementById('visit-notes').value.trim();
-
-            if (!datetime || !address) {
-                showToast('訪問日時と住所は必須項目です', 'error');
-                return;
-            }
-
-            if (editId) {
-                // 既存レコードの更新
-                const index = records.findIndex(r => r.id === editId);
-                if (index !== -1) {
-                    records[index] = {
-                        ...records[index],
-                        datetime,
-                        address,
-                        housingType,
-                        buildingName,
-                        roomNumber,
-                        personName,
-                        gender,
-                        ageGroup,
-                        notes,
-                        updatedAt: new Date().toISOString()
-                    };
-                    showToast('記録を更新しました', 'success');
+            if (selected === 'アパート・マンション') {
+                aptFields.classList.add('open');
+                // 座標が取得済みなら即座に集合住宅検索、未取得なら自動で現在地取得を試みる
+                if (currentCoords) {
+                    if (document.getElementById('building-candidates-list').children.length === 0) {
+                        await searchNearbyBuildings(false);
+                    }
+                } else {
+                    await fetchCurrentLocation(true);
                 }
             } else {
-                // 新規レコード作成
-                const newRecord = {
-                    id: 'rec_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
-                    datetime,
-                    address,
-                    housingType,
-                    buildingName,
-                    roomNumber,
-                    personName,
-                    gender,
-                    ageGroup,
-                    notes,
-                    coords: currentCoords,
-                    createdAt: new Date().toISOString()
-                };
-                records.unshift(newRecord);
-                showToast('訪問記録を保存しました！', 'success');
+                aptFields.classList.remove('open');
             }
-
-            saveRecordsToStorage();
-            updateRecordBadges();
-            resetForm(false);
-            switchTab('list');
         }
 
-        function resetForm(notify = false) {
-            document.getElementById('visit-form').reset();
-            document.getElementById('edit-record-id').value = '';
-            document.getElementById('edit-badge').classList.add('hidden');
-            document.getElementById('revisit-banner').classList.add('hidden');
-            document.getElementById('submit-btn-text').textContent = 'この内容で記録を保存';
-            
-            setCurrentDateTime(false);
-            toggleHousingFields();
-            if (notify) {
-                showToast('入力フォームをクリアしました', 'info');
+        // 2点間の距離（メートル）を算出するハバーサイン公式
+        function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
+            const R = 6371000;
+            const toRad = deg => deg * Math.PI / 180;
+            const dLat = toRad(lat2 - lat1);
+            const dLon = toRad(lon2 - lon1);
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return Math.round(R * c);
+        }
+
+        // 一般店舗・公共施設を除外し、集合住宅らしさを判定するヘルパー
+        function isApartmentOrResidence(tags, name) {
+            if (!tags || !name) return false;
+
+            // 店舗・飲食店・公共施設・オフィスビル等のタグを持つものは除外
+            const excludedKeys = ['shop', 'amenity', 'tourism', 'leisure', 'healthcare', 'office', 'craft', 'industrial', 'railway', 'highway', 'public_transport'];
+            for (const key of excludedKeys) {
+                if (tags[key]) return false;
+            }
+
+            // 建物タイプが明確に商業・公共・工業用なら除外
+            const bldg = (tags.building || '').toLowerCase();
+            const excludedBuildings = ['commercial', 'retail', 'office', 'school', 'university', 'college', 'kindergarten', 'hospital', 'clinic', 'church', 'shrine', 'temple', 'public', 'civic', 'government', 'warehouse', 'factory', 'industrial', 'hotel', 'train_station', 'parking', 'garage'];
+            if (excludedBuildings.includes(bldg)) return false;
+
+            // 名前自体に店舗・施設系ワードが含まれる場合は除外（ただし「〜マンション1階コンビニ」等の誤爆防止）
+            const nonResidentialNameRegex = /(小学校|中学校|高等学校|大学|幼稚園|保育園|こども園|病院|クリニック|薬局|銀行|郵便局|交番|警察|消防|市役所|区役所|図書館|体育館|公園|神社|寺院|教会|ホテル|旅館|スーパー|コンビニ|セブン-イレブン|ローソン|ファミリーマート|ストア|ショップ|カフェ|レストラン|駐車場|パーキング|駅|ビルディング)$/;
+            if (nonResidentialNameRegex.test(name)) return false;
+
+            // 集合住宅タグが明示されている場合は採用
+            if (['apartments', 'residential', 'dormitory', 'terrace', 'semidetached_house'].includes(bldg)) {
+                return true;
+            }
+
+            // 名称に集合住宅特有のキーワードが含まれる場合は採用
+            const aptKeywordRegex = /(マンション|アパート|ハイツ|コーポ|メゾン|レジデンス|パレス|ヴィラ|シャトー|グランデ|エステート|プラザ|タワー|ヒルズ|コート|ハウス|荘|館|ハイム|レオパレス|シャーメゾン|セジュール|フォーブル|コンフォート|エクセル|サンライズ|サンハイツ|グリーンハイツ|パークサイド|リバーサイド|ダイアパレス|ライオンズ|サーパス|ワコーレ|プレサンス|エスリード|ローレル|プラウド|パークハウス|シティハウス|ブランズ|クレヴィア|ジオ|プレミスト|メイツ|ファミール|ベルメゾン|コスモ|朝日プラザ|日商岩井|藤和|東急ドエル|三井パーク)/i;
+            if (aptKeywordRegex.test(name)) {
+                return true;
+            }
+
+            return false;
+        }
+
+        async function searchNearbyBuildings(silent = false) {
+            // 座標未取得ならまず現在地取得を試みる
+            if (!currentCoords) {
+                const ok = await fetchCurrentLocation(true);
+                if (!ok || !currentCoords) return;
+            }
+
+            const btn = document.getElementById('btn-search-buildings');
+            const icon = document.getElementById('bldg-icon');
+            const btnText = document.getElementById('bldg-btn-text');
+            const container = document.getElementById('building-candidates-container');
+            const list = document.getElementById('building-candidates-list');
+
+            btn.disabled = true;
+            icon.className = 'fa-solid fa-spinner fa-spin';
+            btnText.textContent = 'アパート・マンション検索中...';
+            container.classList.remove('hidden');
+            list.innerHTML = `<span class="text-xs text-slate-500 flex items-center gap-1.5 py-1"><i class="fa-solid fa-spinner fa-spin text-brand-600"></i> 周辺のアパート・マンションを検索しています...</span>`;
+
+            const { lat, lon } = currentCoords;
+            const radius = 320; // 半径320m以内のアパート・マンションを検索
+            const aptRegex = 'マンション|アパート|ハイツ|コーポ|メゾン|レジデンス|パレス|ヴィラ|シャトー|グランデ|エステート|プラザ|タワー|ヒルズ|コート|ハウス|荘|ハイム|レオパレス|シャーメゾン|ダイアパレス|ライオンズ|サーパス|ワコーレ|プレサンス|エスリード|ローレル|プラウド|パークハウス|ブランズ|クレヴィア|ジオ|プレミスト|メイツ';
+
+            // Overpass QL クエリ: 集合住宅タグまたはマンション系名称を持つ建物のうち、店舗・公共施設タグがないものを抽出
+            const query = `
+                [out:json][timeout:12];
+                (
+                  way["building"~"^(apartments|residential|dormitory)$"]["name"][!"shop"][!"amenity"][!"office"](around:${radius},${lat},${lon});
+                  node["building"~"^(apartments|residential|dormitory)$"]["name"][!"shop"][!"amenity"][!"office"](around:${radius},${lat},${lon});
+                  relation["building"~"^(apartments|residential|dormitory)$"]["name"][!"shop"][!"amenity"][!"office"](around:${radius},${lat},${lon});
+                  way["building"]["name"~"${aptRegex}"][!"shop"][!"amenity"](around:${radius},${lat},${lon});
+                  node["building"]["name"~"${aptRegex}"][!"shop"][!"amenity"](around:${radius},${lat},${lon});
+                  node["name"~"${aptRegex}"][!"shop"][!"amenity"][!"office"][!"railway"](around:${radius},${lat},${lon});
+                );
+                out center tags;
+            `;
+
+            try {
+                const response = await fetch('https://overpass-api.de/api/interpreter', {
+                    method: 'POST',
+                    body: 'data=' + encodeURIComponent(query),
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded'
+                    }
+                });
+
+                if (!response.ok) throw new Error('Overpass API response error');
+
+                const data = await response.json();
+                const buildingMap = new Map(); // name -> { name, distance }
+
+                if (data && Array.isArray(data.elements)) {
+                    data.elements.forEach(el => {
+                        if (!el.tags || !el.tags.name) return;
+                        const name = el.tags.name.trim();
+                        if (!isApartmentOrResidence(el.tags, name)) return;
+
+                        const elLat = el.lat ?? el.center?.lat;
+                        const elLon = el.lon ?? el.center?.lon;
+                        const dist = (elLat != null && elLon != null)
+                            ? calculateDistanceMeters(lat, lon, elLat, elLon)
+                            : 9999;
+
+                        // 同名の棟がある場合は最も近いものを採用
+                        if (!buildingMap.has(name) || buildingMap.get(name).distance > dist) {
+                            buildingMap.set(name, { name, distance: dist });
+                        }
+                    });
+                }
+
+                // 距離が近い順にソート
+                const sortedBuildings = Array.from(buildingMap.values()).sort((a, b) => a.distance - b.distance);
+
+                list.innerHTML = '';
+
+                if (sortedBuildings.length > 0) {
+                    sortedBuildings.forEach(item => {
+                        const chip = document.createElement('button');
+                        chip.type = 'button';
+                        chip.className = 'px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-brand-800 border border-brand-200 hover:bg-brand-600 hover:text-white active:scale-95 transition shadow-2xs flex items-center gap-1.5 text-left';
+                        const distBadge = item.distance < 9999
+                            ? `<span class="text-[10px] px-1.5 py-0.2 rounded bg-brand-50 text-brand-600 font-normal shrink-0">約${item.distance}m</span>`
+                            : '';
+                        chip.innerHTML = `<i class="fa-solid fa-building text-[10px] text-brand-500 shrink-0"></i><span>${escapeHTML(item.name)}</span>${distBadge}`;
+                        chip.onclick = () => {
+                            document.getElementById('building-name').value = item.name;
+                            showToast(`建物名「${item.name}」を入力しました`, 'success');
+                        };
+                        list.appendChild(chip);
+                    });
+                    if (!silent) {
+                        showToast(`周辺で ${sortedBuildings.length} 件のマンション・アパートが見つかりました`, 'success');
+                    }
+                } else {
+                    list.innerHTML = `<span class="text-xs text-slate-500 leading-relaxed">半径${radius}m以内に登録されたアパート・マンション名が見つかりませんでした。建物名を手入力してください。</span>`;
+                    if (!silent) {
+                        showToast('周辺にアパート・マンション名の登録データが見つかりませんでした', 'info');
+                    }
+                }
+            } catch (error) {
+                console.error('Building search error:', error);
+                list.innerHTML = `<span class="text-xs text-rose-600">周辺建物の検索中に通信エラーが発生しました。再検索または手入力をお試しください。</span>`;
+                if (!silent) {
+                    showToast('周辺建物の検索中に通信エラーが発生しました', 'error');
+                }
+            } finally {
+                btn.disabled = false;
+                icon.className = 'fa-solid fa-magnifying-glass-location';
+                btnText.textContent = '周辺建物を再検索';
             }
         }
 
