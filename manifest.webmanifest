@@ -1,6 +1,6 @@
 {
-    "name": "再訪問記録アプリ",
-    "short_name": "再訪問記録",
+    "name": "レッスン・再訪問記録アプリ（Lesson・return visit-app）",
+    "short_name": "レッスン・再訪問",
     "description": "訪問先の記録・写真・次回予定を管理するフィールドログ",
     "lang": "ja",
     "start_url": "./",

@@ -1,5 +1,5 @@
 /**
- * 再訪問記録アプリ メインロジック
+ * レッスン・再訪問記録アプリ（Lesson・return visit-app） メインロジック
  * - 記録: localStorage（軽量なテキストのみ） / 写真: IndexedDB
  * - Geolocation + GSI(国土地理院) & Nominatim 逆ジオコーディング
  * - Overpass API による周辺マンション・アパート検索

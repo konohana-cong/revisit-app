@@ -1,12 +1,12 @@
 /**
- * 再訪問記録アプリ Service Worker
+ * レッスン・再訪問記録アプリ（Lesson・return visit-app） Service Worker
  * - アプリ本体：ネット優先（更新がすぐ反映）、圏外ならキャッシュで起動
  * - CDN（アイコン・フォント・地図ライブラリ）：キャッシュ優先
  * - 地図タイル：見た範囲をキャッシュ（上限あり）
  * - 住所検索などのAPI：キャッシュしない
  * アプリを更新したら APP_VERSION を変えてください。
  */
-const APP_VERSION = '2026-12-07-v2';
+const APP_VERSION = '2026-12-08-v3';
 const APP_CACHE = `revisit-app-${APP_VERSION}`;
 const CDN_CACHE = 'revisit-cdn-v1';
 const TILE_CACHE = 'revisit-tiles-v1';
