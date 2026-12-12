@@ -6,7 +6,7 @@
  * - 住所検索などのAPI：キャッシュしない
  * アプリを更新したら APP_VERSION を変えてください。
  */
-const APP_VERSION = '2026-12-13-v4';
+const APP_VERSION = '2026-12-13-v5';
 const APP_CACHE = `revisit-app-${APP_VERSION}`;
 const CDN_CACHE = 'revisit-cdn-v1';
 const TILE_CACHE = 'revisit-tiles-v1';
@@ -30,7 +30,8 @@ const TILE_HOST = 'cyberjapandata.gsi.go.jp';
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(APP_CACHE)
-            .then(cache => cache.addAll(APP_SHELL))
+            // ブラウザの一時保存を通さず、必ずサーバーから最新を取得
+            .then(cache => cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' }))))
             .then(() => self.skipWaiting())
     );
 });
@@ -58,7 +59,8 @@ function withTimeout(promise, ms) {
 // ネット優先（電波が弱いときは一定時間でキャッシュに切り替え）
 async function networkFirst(request) {
     const cache = await caches.open(APP_CACHE);
-    const network = fetch(request).then(response => {
+    // no-cache：毎回サーバーに更新の有無を確認（更新がなければ通信はごくわずか）
+    const network = fetch(new Request(request, { cache: 'no-cache' })).then(response => {
         if (response.ok) cache.put(request, response.clone());
         return response;
     });
