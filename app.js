@@ -9,7 +9,6 @@
 
 const STORAGE_KEY = 'revisit_tracker_records_v1';
 const LAST_BACKUP_KEY = 'revisit_tracker_last_backup_at';
-const LIST_VIEW_KEY = 'revisit_tracker_list_view';
 const BACKUP_REMIND_DAYS = 7;
 const UPCOMING_DAYS = 7;
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
@@ -18,19 +17,14 @@ const TABS = ['form', 'list', 'map'];
 let records = [];
 let currentCoords = null; // { lat, lon, source: 'gps' | 'demo' | 'record' | 'address' }
 let currentHousingFilter = 'ALL';
-let listViewMode = 'timeline'; // 'timeline' | 'grouped'
 let showUpcoming = false;
 let currentTab = 'form';
 let lastSavedRecordId = null;
 let dialogResolveCallback = null;
-const expandedGroups = new Set();
 
 // 初期化処理
 document.addEventListener('DOMContentLoaded', () => {
     loadRecordsFromStorage();
-    try {
-        listViewMode = localStorage.getItem(LIST_VIEW_KEY) === 'grouped' ? 'grouped' : 'timeline';
-    } catch (e) { /* 既定値 */ }
 
     setCurrentDateTime(false);
     toggleHousingFields();
@@ -44,7 +38,6 @@ document.addEventListener('DOMContentLoaded', () => {
     setupOfflineBanner();
     renderFormPhotos();
     updateCoordsStatus();
-    updateListViewToggle();
     openPhotoDB().catch(err => console.warn('Photo DB unavailable:', err));
     refreshAll();
     registerServiceWorker();
@@ -53,6 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function refreshAll() {
     updateRecordBadges();
     renderRecordsList();
+    if (placeSheetRecordId) renderPlaceSheet();
     if (currentTab === 'map') renderMapMarkers(false);
 }
 
@@ -750,7 +744,7 @@ function updateLocationHint() {
             この場所は過去に${past.length}回訪問しています（今回は${past.length + 1}回目）
         </p>
         <ul class="space-y-1">${rows}</ul>
-        ${past.length > 3 ? `<p class="text-[11px] text-violet-700">ほか${past.length - 3}件は「一覧」の「住所ごと」で確認できます</p>` : ''}
+        ${past.length > 3 ? `<p class="text-[11px] text-violet-700">ほか${past.length - 3}件は「一覧」でこの訪問先をタップすると確認できます</p>` : ''}
     `;
     hint.classList.remove('hidden');
 }
@@ -993,6 +987,7 @@ function startRevisit(recordId) {
     const target = records.find(r => r.id === recordId);
     if (!target) return;
     if (typeof closeMapPopup === 'function') closeMapPopup();
+    closePlaceSheet();
 
     resetForm(false);
     fillFormWithPlaceAndPerson(target);
@@ -1017,6 +1012,7 @@ function startRevisit(recordId) {
 function editRecord(recordId) {
     const target = records.find(r => r.id === recordId);
     if (!target) return;
+    closePlaceSheet();
 
     resetForm(false);
     document.getElementById('edit-record-id').value = target.id;
@@ -1106,10 +1102,12 @@ function saveRecordsToStorage() {
 }
 
 /* ==========================================================================
-   9. 一覧：予定パネル・時系列／住所ごと表示・検索・フィルタ
+   9. 一覧：訪問先ごとにまとめて表示 → タップで訪問履歴シート
    ========================================================================== */
+let placeSheetRecordId = null; // 開いている訪問先（その場所のいずれかの記録ID）
+
 function updateRecordBadges() {
-    const count = records.length;
+    const count = buildGroups().size;
     document.getElementById('record-count-badge').textContent = count;
     document.getElementById('mobile-badge-count').textContent = count;
 
@@ -1140,7 +1138,7 @@ function computeDue(groups) {
     return res;
 }
 
-// 'overdue' | 'today' | 'upcoming'（7日より先も含む） | 'none'
+// 'overdue' | 'today' | 'upcoming' | 'none'
 function dueStatusOf(latest) {
     if (!latest.nextVisitDate) return 'none';
     const d = diffDays(latest.nextVisitDate, todayYMD());
@@ -1153,6 +1151,25 @@ const DUE_STYLES = {
     upcoming: { bar: 'bg-sky-500', chip: 'bg-sky-50 text-sky-700 border-sky-200', label: '予定' },
     none: { bar: 'bg-slate-300', chip: 'bg-slate-100 text-slate-500 border-slate-200', label: '' }
 };
+
+// 訪問先の表示名（お名前があれば名前、なければ建物・住所）
+function placeDisplay(list) {
+    const latest = list[0];
+    const person = list.map(r => (r.personName || '').trim())
+        .find(n => n && n !== '表札なし' && n !== '未確認') || '';
+    const isApt = latest.housingType === 'アパート・マンション';
+    const shortAddr = s => (s || '').replace(/^(東京都|北海道|京都府|大阪府|.{2,3}県)/, '');
+    const title = person || (isApt && (latest.buildingName || latest.roomNumber) ? placeTitle(latest) : shortAddr(latest.address) || '住所未入力');
+    const sub = person ? placeTitle(latest) : (isApt && (latest.buildingName || latest.roomNumber) ? latest.address : '');
+    return { person, title, sub, isApt };
+}
+
+function findGroupOfRecord(recordId) {
+    const rec = records.find(r => r.id === recordId);
+    if (!rec) return null;
+    const key = locationKey(rec);
+    return records.filter(r => locationKey(r) === key).sort(byDatetimeDesc);
+}
 
 function toggleUpcoming() {
     showUpcoming = !showUpcoming;
@@ -1177,8 +1194,7 @@ function renderDuePanel(groups) {
         chip(due.upcoming.length, DUE_STYLES.upcoming.chip, `${UPCOMING_DAYS}日以内`);
 
     const items = showUpcoming ? [...urgent, ...due.upcoming] : urgent;
-    const listEl = document.getElementById('due-list');
-    listEl.innerHTML = items.length
+    document.getElementById('due-list').innerHTML = items.length
         ? items.map(dueItemHTML).join('')
         : `<p class="px-4 py-3 text-xs text-slate-500">今日・期限切れの予定はありません。</p>`;
 
@@ -1191,38 +1207,27 @@ function renderDuePanel(groups) {
 
 function dueItemHTML(item) {
     const { latest, list } = item;
-    const status = dueStatusOf(latest);
-    const st = DUE_STYLES[status];
-    const coordsRec = list.find(hasCoords) || latest;
-    const isApt = latest.housingType === 'アパート・マンション' && (latest.buildingName || latest.roomNumber);
-    const lastSnippet = notesSnippet(latest.notes, 36);
-
+    const st = DUE_STYLES[dueStatusOf(latest)];
+    const disp = placeDisplay(list);
     return `
-    <div class="px-4 py-3 flex gap-3">
-        <div class="w-1 rounded-full ${st.bar} shrink-0"></div>
-        <div class="flex-1 min-w-0 space-y-1">
-            <div class="flex items-center gap-2 flex-wrap">
-                <span class="px-1.5 py-0.5 rounded-md text-[11px] font-bold border ${st.chip}">${escapeHTML(formatShortDate(latest.nextVisitDate))}・${escapeHTML(relativeDayLabel(latest.nextVisitDate))}</span>
-                <span class="text-[11px] font-semibold text-slate-400">訪問${list.length}回</span>
-            </div>
-            <p class="text-sm font-bold text-slate-800 truncate">${escapeHTML(placeTitle(latest))}</p>
-            ${isApt ? `<p class="text-[11px] text-slate-500 truncate">${escapeHTML(latest.address)}</p>` : ''}
+    <div class="px-4 py-3 flex items-center gap-3">
+        <div class="w-1 self-stretch rounded-full ${st.bar} shrink-0"></div>
+        <button type="button" onclick="openPlaceSheet('${latest.id}')" class="flex-1 min-w-0 text-left">
+            <p class="text-sm font-bold text-slate-800 truncate">${escapeHTML(disp.title)}</p>
             <p class="text-xs text-slate-500 truncate">
-                ${latest.personName ? `<span class="font-semibold text-slate-600">${escapeHTML(latest.personName)}</span>・` : ''}前回 ${escapeHTML(formatShortDate(latest.datetime))}${lastSnippet ? '：' + escapeHTML(lastSnippet) : ''}
+                <span class="font-bold ${status_text(latest)}">${escapeHTML(formatShortDate(latest.nextVisitDate))}・${escapeHTML(relativeDayLabel(latest.nextVisitDate))}</span>
+                ${disp.sub ? '・' + escapeHTML(disp.sub) : ''}
             </p>
-            <div class="flex items-center gap-1.5 pt-1">
-                <button type="button" onclick="startRevisit('${latest.id}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white hover:bg-brand-700 active:scale-95 transition">
-                    <i class="fa-solid fa-rotate-right"></i>再訪問する
-                </button>
-                <a href="${mapsUrl(coordsRec, 'dir')}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 active:scale-95 transition">
-                    <i class="fa-solid fa-route"></i>経路
-                </a>
-                <button type="button" onclick="dismissDue('${latest.id}')" class="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:bg-slate-100 active:scale-95 transition" title="この予定を解除">
-                    <i class="fa-solid fa-check"></i>解除
-                </button>
-            </div>
-        </div>
+        </button>
+        <button type="button" onclick="startRevisit('${latest.id}')" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-brand-600 text-white hover:bg-brand-700 active:scale-95 transition">
+            <i class="fa-solid fa-rotate-right"></i>訪問
+        </button>
     </div>`;
+}
+
+function status_text(latest) {
+    const s = dueStatusOf(latest);
+    return s === 'overdue' ? 'text-rose-600' : s === 'today' ? 'text-amber-700' : 'text-sky-700';
 }
 
 function renderBackupReminder() {
@@ -1247,40 +1252,16 @@ function renderBackupReminder() {
     el.classList.remove('hidden');
 }
 
-function setListViewMode(mode) {
-    listViewMode = mode === 'grouped' ? 'grouped' : 'timeline';
-    try { localStorage.setItem(LIST_VIEW_KEY, listViewMode); } catch (e) { /* 無視 */ }
-    updateListViewToggle();
-    renderRecordsList();
-}
-
-function updateListViewToggle() {
-    ['timeline', 'grouped'].forEach(m => {
-        const btn = document.getElementById(`view-mode-${m}`);
-        btn.classList.toggle('view-mode-active', listViewMode === m);
-    });
-}
-
 function setHousingFilter(filterValue) {
     currentHousingFilter = filterValue;
     document.querySelectorAll('.filter-chip').forEach(btn => {
-        btn.className = 'filter-chip px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition whitespace-nowrap';
+        btn.classList.toggle('filter-active', btn.id === `filter-${filterValue}`);
     });
-    const activeBtn = document.getElementById(`filter-${filterValue}`);
-    if (activeBtn) {
-        activeBtn.className = 'filter-chip px-3 py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white transition whitespace-nowrap';
-    }
     renderRecordsList();
 }
 
 function clearSearch() {
     document.getElementById('search-input').value = '';
-    renderRecordsList();
-}
-
-function toggleGroupHistory(groupId) {
-    if (expandedGroups.has(groupId)) expandedGroups.delete(groupId);
-    else expandedGroups.add(groupId);
     renderRecordsList();
 }
 
@@ -1299,196 +1280,183 @@ function renderRecordsList() {
     document.getElementById('clear-search-btn').classList.toggle('hidden', keyword.length === 0);
 
     const groups = buildGroups();
-    const visitInfo = computeVisitInfo(groups);
     renderDuePanel(groups);
     renderBackupReminder();
 
-    let html = '';
-    let shownCount = 0;
+    const groupLists = [...groups.values()]
+        .filter(list => list.some(r => recordMatches(r, keyword)))
+        .sort((a, b) => byDatetimeDesc(a[0], b[0]));
 
-    if (listViewMode === 'grouped') {
-        const groupLists = [...groups.values()]
-            .filter(list => list.some(r => recordMatches(r, keyword)))
-            .sort((a, b) => byDatetimeDesc(a[0], b[0]));
-        shownCount = groupLists.length;
-        const recCount = groupLists.reduce((n, l) => n + l.length, 0);
-        document.getElementById('filtered-count-label').textContent = `${groupLists.length}か所・${recCount}件`;
-        html = groupLists.map(list => renderRecordCard(list[0], visitInfo, list)).join('');
-    } else {
-        const filtered = [...records].sort(byDatetimeDesc).filter(r => recordMatches(r, keyword));
-        shownCount = filtered.length;
-        document.getElementById('filtered-count-label').textContent = `${filtered.length}件表示`;
-        html = filtered.map(r => renderRecordCard(r, visitInfo, null)).join('');
-    }
+    const recCount = groupLists.reduce((n, l) => n + l.length, 0);
+    document.getElementById('filtered-count-label').textContent = `${groupLists.length}か所・${recCount}回`;
 
-    if (shownCount === 0) {
+    if (groupLists.length === 0) {
         container.innerHTML = '';
         const hasRecords = records.length > 0;
-        document.getElementById('empty-title').textContent = hasRecords ? '該当する記録がありません' : '記録がまだありません';
+        document.getElementById('empty-title').textContent = hasRecords ? '該当する訪問先がありません' : '記録がまだありません';
         document.getElementById('empty-desc').textContent = hasRecords
             ? '検索キーワードや絞り込み条件を変えてお試しください。'
-            : '「記録」タブから訪問日時や住所、対応内容を入力して保存すると、ここに履歴が蓄積されます。';
+            : '「記録」タブから訪問日時や住所、対応内容を入力して保存すると、ここに訪問先ごとにまとまって表示されます。';
         emptyState.classList.remove('hidden');
         return;
     }
 
     emptyState.classList.add('hidden');
-    container.innerHTML = html;
-    hydrateThumbs(container);
+    container.innerHTML = groupLists.map(placeCardHTML).join('');
 
     if (lastSavedRecordId) {
         setTimeout(() => { lastSavedRecordId = null; }, 2200);
     }
 }
 
-// groupList を渡すと「住所ごと」表示（過去の訪問をカード内にまとめる）
-function renderRecordCard(rec, visitInfo, groupList) {
-    const isHighlighted = rec.id === lastSavedRecordId;
-    const isApt = rec.housingType === 'アパート・マンション';
-    const info = visitInfo.get(rec.id) || { n: 1, total: 1, latest: true };
+function placeCardHTML(list) {
+    const latest = list[0];
+    const disp = placeDisplay(list);
+    const highlighted = list.some(r => r.id === lastSavedRecordId);
+    const photoTotal = list.reduce((n, r) => n + (r.photoIds || []).length, 0);
+    const snippet = notesSnippet(latest.notes, 60);
+    const status = dueStatusOf(latest);
 
-    const housingBadge = isApt
-        ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70"><i class="fa-solid fa-building-user"></i> 集合住宅</span>`
-        : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70"><i class="fa-solid fa-house"></i> 戸建て</span>`;
-
-    const visitBadge = groupList
-        ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-violet-50 text-violet-700 border border-violet-200/70"><i class="fa-solid fa-clock-rotate-left"></i> 訪問${groupList.length}回</span>`
-        : info.total > 1
-            ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-violet-50 text-violet-700 border border-violet-200/70">${info.n}回目</span>`
-            : '';
-
-    const photoIds = Array.isArray(rec.photoIds) ? rec.photoIds : [];
-    const photoBadge = photoIds.length > 0
-        ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200/70"><i class="fa-solid fa-camera"></i> ${photoIds.length}</span>`
+    const nextChip = latest.nextVisitDate
+        ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${DUE_STYLES[status].chip}"><i class="fa-regular fa-calendar"></i>次回 ${escapeHTML(formatShortDate(latest.nextVisitDate))}・${escapeHTML(relativeDayLabel(latest.nextVisitDate))}</span>`
         : '';
-    const photoStrip = photoIds.length > 0
-        ? `<div class="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
-            ${photoIds.map((pid, i) => `
-            <button type="button" onclick="openRecordPhotos('${rec.id}', ${i})" class="relative shrink-0 w-20 h-20 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 active:scale-95 transition" aria-label="写真${i + 1}を拡大">
-                <img data-photo-thumb="${escapeHTML(pid)}" alt="" class="w-full h-full object-cover">
-            </button>`).join('')}
-           </div>`
-        : '';
-
-    // 次回予定（その場所の最新記録のものだけが有効）
-    let nextVisitLine = '';
-    if (rec.nextVisitDate) {
-        if (info.latest) {
-            const st = DUE_STYLES[dueStatusOf(rec)];
-            nextVisitLine = `<div class="flex items-center gap-2 text-xs">
-                <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg font-bold border ${st.chip}"><i class="fa-regular fa-calendar-check"></i>次回 ${escapeHTML(formatShortDate(rec.nextVisitDate))}・${escapeHTML(relativeDayLabel(rec.nextVisitDate))}</span>
-            </div>`;
-        } else {
-            nextVisitLine = `<p class="text-[11px] text-slate-400"><i class="fa-regular fa-calendar-check mr-1"></i>次回予定 ${escapeHTML(formatShortDate(rec.nextVisitDate))}（再訪問済み）</p>`;
-        }
-    }
-
-    const aptDetail = isApt && (rec.buildingName || rec.roomNumber)
-        ? `<p class="text-sm font-bold text-slate-800 mt-0.5 flex items-center gap-1.5">
-             <i class="fa-regular fa-building text-indigo-500 text-xs"></i>
-             <span>${escapeHTML(rec.buildingName || '建物名未入力')} ${rec.roomNumber ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">${escapeHTML(rec.roomNumber)}</span>` : ''}</span>
-           </p>`
-        : '';
-
-    const genderBadge = rec.gender === '男性'
-        ? `<span class="text-sky-700 bg-sky-50 border border-sky-200/70 px-2 py-0.5 rounded-md text-[11px] font-semibold"><i class="fa-solid fa-mars mr-0.5"></i>男性</span>`
-        : rec.gender === '女性'
-        ? `<span class="text-rose-700 bg-rose-50 border border-rose-200/70 px-2 py-0.5 rounded-md text-[11px] font-semibold"><i class="fa-solid fa-venus mr-0.5"></i>女性</span>`
-        : `<span class="text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md text-[11px] font-medium">性別不明</span>`;
-
-    const ageBadge = rec.ageGroup && rec.ageGroup !== '不明'
-        ? `<span class="text-slate-700 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-md text-[11px] font-semibold">${escapeHTML(rec.ageGroup)}</span>`
-        : '';
-
-    // 住所ごと表示：過去の訪問
-    let historyBlock = '';
-    if (groupList && groupList.length > 1) {
-        const expanded = expandedGroups.has(rec.id);
-        const rows = expanded ? groupList.slice(1).map(historyRowHTML).join('') : '';
-        historyBlock = `
-        <div class="rounded-xl border border-violet-200/70 overflow-hidden">
-            <button type="button" onclick="toggleGroupHistory('${rec.id}')" class="w-full flex items-center justify-between px-3 py-2 text-xs font-bold text-violet-800 bg-violet-50/70 hover:bg-violet-50">
-                <span><i class="fa-solid fa-clock-rotate-left mr-1.5"></i>過去の訪問 ${groupList.length - 1}件</span>
-                <i class="fa-solid fa-chevron-down transition-transform ${expanded ? 'rotate-180' : ''}"></i>
-            </button>
-            ${expanded ? `<ol class="divide-y divide-slate-100 bg-white">${rows}</ol>` : ''}
-        </div>`;
-    }
 
     return `
-    <article class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200/80 hover:border-brand-300 transition space-y-3 ${isHighlighted ? 'card-highlight' : ''}">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5 text-xs font-bold text-slate-500">
-                <i class="fa-regular fa-clock text-brand-600"></i>
-                <time>${escapeHTML(formatDisplayDateTime(rec.datetime))}</time>
-            </div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-                ${visitBadge}
-                ${photoBadge}
-                ${housingBadge}
-            </div>
+    <button type="button" onclick="openPlaceSheet('${latest.id}')"
+        class="w-full text-left bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 hover:border-brand-300 active:scale-[0.99] transition flex gap-3 items-start ${highlighted ? 'card-highlight' : ''}">
+        <div class="w-10 h-10 rounded-xl ${disp.isApt ? 'bg-indigo-50 text-indigo-600' : 'bg-emerald-50 text-emerald-600'} flex items-center justify-center shrink-0">
+            <i class="fa-solid ${disp.isApt ? 'fa-building' : 'fa-house'}"></i>
         </div>
-
-        <div class="space-y-0.5">
-            <p class="text-xs sm:text-sm font-semibold text-slate-600 flex items-start gap-1.5">
-                <i class="fa-solid fa-location-dot text-rose-500 mt-1 shrink-0"></i>
-                <span>${escapeHTML(rec.address)}</span>
-            </p>
-            ${aptDetail}
-        </div>
-
-        <div class="flex items-center flex-wrap gap-2 pt-1 border-t border-slate-100">
-            <div class="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                <i class="fa-solid fa-user-circle text-slate-400"></i>
-                <span>${escapeHTML(rec.personName || 'お名前未入力')}</span>
+        <div class="flex-1 min-w-0">
+            <div class="flex items-baseline justify-between gap-2">
+                <p class="text-[15px] font-bold text-slate-900 truncate">${escapeHTML(disp.title)}</p>
+                <span class="text-[11px] font-semibold text-slate-400 shrink-0">${escapeHTML(formatShortDate(latest.datetime))}</span>
             </div>
-            ${genderBadge}
-            ${ageBadge}
-        </div>
-
-        ${rec.notes ? `<div class="bg-slate-50 rounded-xl p-3 text-xs sm:text-sm text-slate-700 whitespace-pre-wrap leading-relaxed border border-slate-200/60">${escapeHTML(rec.notes)}</div>` : ''}
-
-        ${nextVisitLine}
-        ${photoStrip}
-        ${historyBlock}
-
-        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-            <button type="button" onclick="startRevisit('${rec.id}')"
-                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-brand-50 text-brand-700 hover:bg-brand-600 hover:text-white active:scale-95 transition">
-                <i class="fa-solid fa-rotate-right"></i>
-                <span>再訪問する</span>
-            </button>
-
-            <div class="flex items-center gap-1.5">
-                <a href="${mapsUrl(rec)}" target="_blank" rel="noopener"
-                    class="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-95 transition" title="地図アプリで開く">
-                    <i class="fa-solid fa-map-location-dot ${hasCoords(rec) ? 'text-emerald-600' : ''}"></i>
-                </a>
-                <button type="button" onclick="editRecord('${rec.id}')"
-                    class="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-95 transition" title="編集">
-                    <i class="fa-solid fa-pen"></i>
-                    <span class="hidden sm:inline ml-1">編集</span>
-                </button>
-                <button type="button" onclick="deleteRecord('${rec.id}')"
-                    class="px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 active:scale-95 transition" title="削除">
-                    <i class="fa-solid fa-trash-can"></i>
-                </button>
+            ${disp.sub ? `<p class="text-xs text-slate-500 truncate mt-0.5">${escapeHTML(disp.sub)}</p>` : ''}
+            ${snippet ? `<p class="text-xs text-slate-600 truncate mt-1.5">${escapeHTML(snippet)}</p>` : ''}
+            <div class="flex items-center gap-1.5 flex-wrap mt-2">
+                <span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-600">訪問${list.length}回</span>
+                ${photoTotal ? `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-600"><i class="fa-solid fa-camera mr-0.5"></i>${photoTotal}</span>` : ''}
+                ${nextChip}
             </div>
         </div>
-    </article>`;
+        <i class="fa-solid fa-chevron-right text-slate-300 text-xs self-center"></i>
+    </button>`;
 }
 
-function historyRowHTML(r) {
-    const photoCount = (r.photoIds || []).length;
-    const d = new Date(r.datetime);
-    const time = isNaN(d.getTime()) ? '' : `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-    return `
-    <li class="px-3 py-2.5 flex gap-2.5 items-start">
-        <span class="text-[11px] font-bold text-slate-600 w-16 shrink-0 leading-tight">${escapeHTML(formatShortDate(r.datetime))}<br><span class="font-medium text-slate-400">${time}</span></span>
-        <div class="flex-1 min-w-0 text-xs text-slate-700 whitespace-pre-wrap line-clamp-3 leading-relaxed">${r.notes ? escapeHTML(r.notes) : '<span class="text-slate-400">メモなし</span>'}</div>
-        ${photoCount ? `<button type="button" onclick="openRecordPhotos('${r.id}', 0)" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200/70"><i class="fa-solid fa-camera mr-0.5"></i>${photoCount}</button>` : ''}
-        <button type="button" onclick="editRecord('${r.id}')" class="shrink-0 px-2 py-1 rounded-lg text-slate-400 hover:bg-slate-100" title="編集"><i class="fa-solid fa-pen text-[11px]"></i></button>
-    </li>`;
+/* ---------- 訪問履歴シート ---------- */
+function openPlaceSheet(recordId) {
+    if (typeof closeMapPopup === 'function') closeMapPopup();
+    placeSheetRecordId = recordId;
+    if (!renderPlaceSheet()) return;
+    document.getElementById('place-sheet').style.display = 'block';
+    document.getElementById('place-sheet-panel').scrollTop = 0;
+    updateBodyScrollLock();
+}
+
+function closePlaceSheet() {
+    placeSheetRecordId = null;
+    document.getElementById('place-sheet').style.display = 'none';
+    updateBodyScrollLock();
+}
+
+// 記録の追加・削除後に呼ぶ。訪問先がなくなっていたら閉じる
+function renderPlaceSheet() {
+    if (!placeSheetRecordId) return false;
+    let list = findGroupOfRecord(placeSheetRecordId);
+    if (!list || list.length === 0) {
+        closePlaceSheet();
+        return false;
+    }
+    placeSheetRecordId = list[0].id;
+    const latest = list[0];
+    const disp = placeDisplay(list);
+    const status = dueStatusOf(latest);
+    const coordsRec = list.find(hasCoords) || latest;
+    const isAptDetail = disp.isApt && (latest.buildingName || latest.roomNumber);
+    const personBits = [latest.gender && latest.gender !== 'その他・不明' ? latest.gender : '', latest.ageGroup && latest.ageGroup !== '不明' ? latest.ageGroup : ''].filter(Boolean).join('・');
+
+    const timeline = list.map((r, i) => {
+        const photoIds = r.photoIds || [];
+        return `
+        <li class="relative pl-6">
+            <span class="absolute left-0 top-4 w-3 h-3 rounded-full ${i === 0 ? 'bg-brand-600' : 'bg-slate-300'} ring-4 ring-slate-50"></span>
+            <div class="bg-white rounded-xl border border-slate-200/80 p-3.5 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <p class="text-xs font-bold text-slate-700">${escapeHTML(formatDisplayDateTime(r.datetime))}</p>
+                    <div class="flex items-center gap-0.5 shrink-0">
+                        <span class="text-[11px] font-semibold text-slate-400 mr-1">${list.length - i}回目</span>
+                        <button type="button" onclick="editRecord('${r.id}')" class="w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600" title="編集"><i class="fa-solid fa-pen text-xs"></i></button>
+                        <button type="button" onclick="deleteRecord('${r.id}')" class="w-8 h-8 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600" title="削除"><i class="fa-solid fa-trash-can text-xs"></i></button>
+                    </div>
+                </div>
+                ${r.notes
+                    ? `<p class="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">${escapeHTML(r.notes)}</p>`
+                    : '<p class="text-xs text-slate-400">メモなし</p>'}
+                ${photoIds.length ? `
+                <div class="flex gap-2 overflow-x-auto no-scrollbar">
+                    ${photoIds.map((pid, j) => `
+                    <button type="button" onclick="openRecordPhotos('${r.id}', ${j})" class="shrink-0 w-16 h-16 rounded-lg overflow-hidden bg-slate-100 border border-slate-200" aria-label="写真${j + 1}を拡大">
+                        <img data-photo-thumb="${escapeHTML(pid)}" alt="" class="w-full h-full object-cover">
+                    </button>`).join('')}
+                </div>` : ''}
+                ${r.nextVisitDate && i > 0 ? `<p class="text-[11px] text-slate-400"><i class="fa-regular fa-calendar mr-1"></i>このときの次回予定 ${escapeHTML(formatShortDate(r.nextVisitDate))}</p>` : ''}
+            </div>
+        </li>`;
+    }).join('');
+
+    const content = document.getElementById('place-sheet-content');
+    content.innerHTML = `
+        <div class="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-sm px-5 pt-3 pb-3 border-b border-slate-200/70">
+            <div class="w-10 h-1 rounded-full bg-slate-300 mx-auto mb-3 sm:hidden"></div>
+            <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                    <h2 class="text-lg font-bold text-slate-900 leading-snug truncate">${escapeHTML(disp.title)}</h2>
+                    <p class="text-xs text-slate-500">訪問${list.length}回${personBits ? '・' + escapeHTML(personBits) : ''}</p>
+                </div>
+                <button type="button" onclick="closePlaceSheet()" class="w-9 h-9 rounded-full bg-white border border-slate-200 text-slate-600 flex items-center justify-center shrink-0" title="閉じる">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </div>
+
+        <div class="px-5 py-4 space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
+                <div class="space-y-1">
+                    ${isAptDetail ? `<p class="text-sm font-bold text-slate-800"><i class="fa-regular fa-building text-indigo-500 mr-1.5"></i>${escapeHTML(placeTitle(latest))}</p>` : ''}
+                    <p class="text-xs text-slate-600 flex items-start gap-1.5"><i class="fa-solid fa-location-dot text-rose-500 mt-0.5"></i><span>${escapeHTML(latest.address)}</span></p>
+                </div>
+                ${latest.nextVisitDate ? `
+                <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold border ${DUE_STYLES[status].chip}"><i class="fa-regular fa-calendar-check"></i>次回 ${escapeHTML(formatShortDate(latest.nextVisitDate))}・${escapeHTML(relativeDayLabel(latest.nextVisitDate))}</span>
+                    <button type="button" onclick="dismissDue('${latest.id}')" class="text-[11px] font-semibold text-slate-400 underline px-1">予定を解除</button>
+                </div>` : ''}
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="startRevisit('${latest.id}')" class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-bold bg-brand-600 text-white hover:bg-brand-700 active:scale-95 transition">
+                        <i class="fa-solid fa-rotate-right"></i>再訪問を記録
+                    </button>
+                    <a href="${mapsUrl(coordsRec, 'dir')}" target="_blank" rel="noopener" class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 active:scale-95 transition">
+                        <i class="fa-solid fa-route"></i>経路
+                    </a>
+                </div>
+            </div>
+
+            <div>
+                <h3 class="text-xs font-bold text-slate-500 mb-2 px-1">訪問履歴（新しい順）</h3>
+                <ol class="relative space-y-3 before:absolute before:left-[5px] before:top-4 before:bottom-4 before:w-0.5 before:bg-slate-200">
+                    ${timeline}
+                </ol>
+            </div>
+        </div>`;
+    hydrateThumbs(content);
+    return true;
+}
+
+// 開いているシート・ビューアに合わせて背面のスクロールを止める
+function updateBodyScrollLock() {
+    const anyOpen = ['photo-lightbox', 'data-sheet', 'place-sheet']
+        .some(id => document.getElementById(id).style.display !== 'none');
+    document.body.style.overflow = anyOpen ? 'hidden' : '';
 }
 
 /* ==========================================================================
@@ -1799,7 +1767,7 @@ function openLightbox(items, index = 0) {
     if (!items || items.length === 0) return;
     lightboxState.items = items;
     document.getElementById('photo-lightbox').style.display = 'block';
-    document.body.style.overflow = 'hidden';
+    updateBodyScrollLock();
     const multiple = items.length > 1;
     document.getElementById('lightbox-prev').style.display = multiple ? '' : 'none';
     document.getElementById('lightbox-next').style.display = multiple ? '' : 'none';
@@ -1860,7 +1828,7 @@ async function showLightboxAt(index) {
 function closeLightbox() {
     lightboxState.token++;
     document.getElementById('photo-lightbox').style.display = 'none';
-    document.body.style.overflow = '';
+    updateBodyScrollLock();
     const img = document.getElementById('lightbox-img');
     img.removeAttribute('src');
     img.style.opacity = '0';
@@ -1914,13 +1882,13 @@ function formatBytes(n) {
 
 async function openDataSheet() {
     document.getElementById('data-sheet').style.display = 'block';
-    document.body.style.overflow = 'hidden';
+    updateBodyScrollLock();
     await refreshDataStats();
 }
 
 function closeDataSheet() {
     document.getElementById('data-sheet').style.display = 'none';
-    document.body.style.overflow = '';
+    updateBodyScrollLock();
 }
 
 async function refreshDataStats() {
@@ -2219,8 +2187,11 @@ function mapPopupHTML(latest, list, coordsRec) {
         ${lastSnippet ? `<p class="text-xs text-slate-500">${escapeHTML(lastSnippet)}</p>` : ''}
         ${latest.nextVisitDate ? `<p><span class="inline-block px-1.5 py-0.5 rounded-md text-[11px] font-bold border ${st.chip}">次回 ${escapeHTML(formatShortDate(latest.nextVisitDate))}・${escapeHTML(relativeDayLabel(latest.nextVisitDate))}</span></p>` : ''}
         <div class="flex gap-1.5 pt-1">
-            <button type="button" onclick="startRevisit('${latest.id}')" class="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white">
+            <button type="button" onclick="startRevisit('${latest.id}')" class="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white">
                 <i class="fa-solid fa-rotate-right"></i>再訪問
+            </button>
+            <button type="button" onclick="openPlaceSheet('${latest.id}')" class="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">
+                <i class="fa-solid fa-clock-rotate-left"></i>履歴
             </button>
             <a href="${mapsUrl(coordsRec, 'dir')}" target="_blank" rel="noopener" class="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">
                 <i class="fa-solid fa-route"></i>経路

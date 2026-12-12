@@ -134,13 +134,19 @@
         </div>
     </div>
 
+    <!-- 訪問先の履歴シート -->
+    <div id="place-sheet" style="display: none;" class="fixed inset-0 z-50">
+        <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" onclick="closePlaceSheet()"></div>
+        <div id="place-sheet-panel" class="sheet-panel absolute inset-x-0 bottom-0 sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:w-full sm:max-w-lg bg-slate-50 rounded-t-3xl sm:rounded-3xl shadow-xl max-h-[92vh] overflow-y-auto overscroll-contain">
+            <div id="place-sheet-content"></div>
+        </div>
+    </div>
+
     <!-- ヘッダー -->
     <header class="app-header bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
         <div class="safe-x max-w-2xl mx-auto px-4 h-16 flex items-center justify-between">
             <div class="flex items-center gap-2.5">
-                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 text-white flex items-center justify-center shadow-sm">
-                    <i class="fa-solid fa-clipboard-check text-base"></i>
-                </div>
+                <img src="./icon-192.png" alt="" width="36" height="36" class="w-9 h-9 rounded-xl shadow-sm">
                 <div>
                     <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">レッスン・再訪問記録アプリ</h1>
                     <p class="text-[11px] text-slate-500 font-medium tracking-wide">Lesson・return visit-app</p>
@@ -564,38 +570,28 @@
                 <button type="button" id="due-upcoming-toggle" onclick="toggleUpcoming()" class="hidden w-full py-2.5 text-xs font-bold text-brand-700 bg-slate-50 hover:bg-slate-100 border-t border-slate-100"></button>
             </div>
 
-            <!-- 検索 & フィルターバー -->
-            <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+            <!-- 検索 & 絞り込み -->
+            <div class="space-y-2.5">
                 <div class="relative">
                     <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
-                    <input type="text" id="search-input" oninput="renderRecordsList()" placeholder="住所、建物名、名前、メモ内容で検索..."
-                        class="w-full pl-10 pr-9 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-base sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 transition">
+                    <input type="text" id="search-input" oninput="renderRecordsList()" placeholder="名前・住所・建物名・メモで検索"
+                        class="w-full pl-10 pr-9 py-2.5 rounded-xl border border-slate-200 bg-white text-base sm:text-sm text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500 transition">
                     <button type="button" id="clear-search-btn" onclick="clearSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
                         <i class="fa-solid fa-circle-xmark"></i>
                     </button>
                 </div>
-
                 <div class="flex items-center justify-between gap-2">
-                    <div class="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl text-xs font-bold">
-                        <button type="button" id="view-mode-timeline" onclick="setListViewMode('timeline')" class="view-mode-btn px-3 py-1.5 rounded-lg transition flex items-center gap-1.5">
-                            <i class="fa-solid fa-clock-rotate-left"></i>時系列
-                        </button>
-                        <button type="button" id="view-mode-grouped" onclick="setListViewMode('grouped')" class="view-mode-btn px-3 py-1.5 rounded-lg transition flex items-center gap-1.5">
-                            <i class="fa-solid fa-layer-group"></i>住所ごと
-                        </button>
+                    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                        <button type="button" onclick="setHousingFilter('ALL')" id="filter-ALL" class="filter-chip filter-active">すべて</button>
+                        <button type="button" onclick="setHousingFilter('戸建て')" id="filter-戸建て" class="filter-chip">戸建て</button>
+                        <button type="button" onclick="setHousingFilter('アパート・マンション')" id="filter-アパート・マンション" class="filter-chip">集合住宅</button>
                     </div>
-                    <span id="filtered-count-label" class="text-xs font-medium text-slate-500 text-right">0件表示</span>
-                </div>
-
-                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                    <button type="button" onclick="setHousingFilter('ALL')" id="filter-ALL" class="filter-chip px-3 py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white transition">すべて</button>
-                    <button type="button" onclick="setHousingFilter('戸建て')" id="filter-戸建て" class="filter-chip px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">戸建て</button>
-                    <button type="button" onclick="setHousingFilter('アパート・マンション')" id="filter-アパート・マンション" class="filter-chip px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition whitespace-nowrap">アパート・マンション</button>
+                    <span id="filtered-count-label" class="text-xs font-medium text-slate-500 shrink-0">0か所</span>
                 </div>
             </div>
 
-            <!-- 記録カードリスト -->
-            <div id="records-container" class="space-y-3.5"></div>
+            <!-- 訪問先リスト（タップで履歴） -->
+            <div id="records-container" class="space-y-2.5"></div>
 
             <!-- 空状態プレースホルダー -->
             <div id="empty-state" class="hidden bg-white rounded-2xl p-10 text-center border border-slate-200/80 space-y-3">
