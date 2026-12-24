@@ -102,23 +102,34 @@
                 </div>
                 <p id="stat-persist" class="text-[11px] text-slate-500 leading-relaxed -mt-2"></p>
 
-                <!-- バックアップ -->
+                <!-- 同期（スマホ ⇄ PC） -->
                 <div class="space-y-2.5">
-                    <div class="flex items-center justify-between">
-                        <h3 class="text-sm font-bold text-slate-800">バックアップ</h3>
-                        <span id="stat-last-backup" class="text-[11px] font-semibold text-slate-500"></span>
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                            <i class="fa-solid fa-mobile-screen text-brand-600"></i>
+                            <i class="fa-solid fa-arrows-left-right text-[10px] text-slate-400"></i>
+                            <i class="fa-solid fa-laptop text-brand-600"></i>
+                            同期
+                        </h3>
+                        <span id="stat-last-sync" class="text-[11px] font-semibold text-slate-500"></span>
                     </div>
-                    <button type="button" id="btn-export-backup" onclick="exportBackup()" class="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 active:scale-[0.99] transition shadow-sm">
-                        <i class="fa-solid fa-cloud-arrow-down"></i>
-                        <span id="btn-export-backup-text">バックアップを作成（写真を含む）</span>
-                    </button>
-                    <label class="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold text-brand-700 bg-brand-50 border border-brand-200 hover:bg-brand-100 active:scale-[0.99] transition cursor-pointer">
-                        <i class="fa-solid fa-clock-rotate-left"></i>
-                        バックアップから復元
-                        <input type="file" accept=".json,application/json" class="sr-only" onchange="handleBackupFile(event)">
-                    </label>
+                    <div id="sync-controls" class="space-y-2.5"></div>
+                </div>
+
+                <!-- 予備のバックアップ -->
+                <div class="space-y-2.5 pt-1 border-t border-slate-100">
+                    <h3 class="text-sm font-bold text-slate-800 pt-3">予備のバックアップ</h3>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" id="btn-export-backup" onclick="exportBackup()" class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200 active:scale-[0.99] transition disabled:opacity-60">
+                            <i class="fa-solid fa-box-archive"></i>日付つきで保存
+                        </button>
+                        <label class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200 active:scale-[0.99] transition cursor-pointer">
+                            <i class="fa-solid fa-clock-rotate-left"></i>ファイルから復元
+                            <input type="file" accept=".json,application/json" class="sr-only" onchange="handleBackupFile(event)">
+                        </label>
+                    </div>
                     <p class="text-[11px] text-slate-500 leading-relaxed">
-                        記録と写真を1つのファイル（.json）にまとめます。iPhoneでは共有メニューの「"ファイル"に保存」でiCloud Driveなどに残してください。復元すると、今の記録に統合されます（同じ記録は新しい方を残します）。
+                        同期ファイルとは別に、その時点の控えを残したいときに使います。PCでは、ファイルを画面にドラッグしても復元できます。<span id="stat-last-backup"></span>
                     </p>
                 </div>
 

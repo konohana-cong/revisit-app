@@ -25,6 +25,7 @@ let dialogResolveCallback = null;
 // 初期化処理
 document.addEventListener('DOMContentLoaded', () => {
     loadRecordsFromStorage();
+    loadDeletedFromStorage();
 
     setCurrentDateTime(false);
     toggleHousingFields();
@@ -36,6 +37,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupNextVisitInput();
     setupLocationHint();
     setupOfflineBanner();
+    setupDragDrop();
     renderFormPhotos();
     updateCoordsStatus();
     openPhotoDB().catch(err => console.warn('Photo DB unavailable:', err));
@@ -1044,6 +1046,7 @@ function deleteRecord(recordId) {
             const target = records.find(r => r.id === recordId);
             const photoIds = (target && target.photoIds) || [];
             records = records.filter(r => r.id !== recordId);
+            addTombstone(recordId); // 削除を他の端末にも伝える
             if (photoIds.length > 0) {
                 photoIds.forEach(evictThumbCache);
                 deletePhotos(photoIds).catch(err => console.warn('Photo delete error:', err));
@@ -1526,11 +1529,15 @@ function openPhotoDB() {
             reject(new Error('IDB_NOT_SUPPORTED'));
             return;
         }
-        const req = indexedDB.open(PHOTO_DB_NAME, 1);
+        const req = indexedDB.open(PHOTO_DB_NAME, 2);
         req.onupgradeneeded = () => {
             const db = req.result;
             if (!db.objectStoreNames.contains(PHOTO_STORE)) {
                 db.createObjectStore(PHOTO_STORE, { keyPath: 'id' });
+            }
+            // 設定の保存用（PCの同期ファイルの場所など）
+            if (!db.objectStoreNames.contains('kv')) {
+                db.createObjectStore('kv');
             }
         };
         req.onsuccess = () => resolve(req.result);
@@ -1540,11 +1547,15 @@ function openPhotoDB() {
     return photoDBPromise;
 }
 
-async function photoTx(mode, fn) {
+function photoTx(mode, fn) {
+    return idbTx(PHOTO_STORE, mode, fn);
+}
+
+async function idbTx(storeName, mode, fn) {
     const db = await openPhotoDB();
     return new Promise((resolve, reject) => {
-        const tx = db.transaction(PHOTO_STORE, mode);
-        const req = fn(tx.objectStore(PHOTO_STORE));
+        const tx = db.transaction(storeName, mode);
+        const req = fn(tx.objectStore(storeName));
         let result;
         if (req) req.onsuccess = () => { result = req.result; };
         tx.oncomplete = () => resolve(result);
@@ -1861,16 +1872,54 @@ async function shareLightboxPhoto() {
 }
 
 /* ==========================================================================
-   12. データ管理：バックアップ（写真込みJSON）・復元・使用量
+   12. データ管理：スマホ⇄PC の同期（同期ファイル1つを共有）・予備バックアップ
+   - 同期ファイル：OneDrive などに置いた「再訪問記録_同期.json」1つを上書きして使う
+   - PCのChrome：ファイルを一度選べば「同期する」ボタン1つ（読み込み→統合→保存）
+   - スマホ：①読み込む ②保存する（共有メニューで同じファイルに置き換え）
+   - 削除も伝わるよう、削除した記録のIDと日時（削除記録）もファイルに含める
    ========================================================================== */
 const BACKUP_APP_ID = 'revisit-tracker';
-const BACKUP_VERSION = 2;
+const BACKUP_VERSION = 3;
+const DELETED_KEY = 'revisit_tracker_deleted_v1';
+const LAST_SYNC_KEY = 'revisit_tracker_last_sync_at';
+const SYNC_FILE_NAME = '再訪問記録_同期.json';
+const SYNC_HANDLE_KEY = 'syncFileHandle';
+const HAS_FS_ACCESS = typeof window.showOpenFilePicker === 'function'
+    && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
+let deletedRecords = []; // [{ id, deletedAt }]
+let syncFileHandle = null;
+let syncBusy = false;
+
+/* ---------- 削除記録・各種日時 ---------- */
+function loadDeletedFromStorage() {
+    try {
+        const v = JSON.parse(localStorage.getItem(DELETED_KEY) || '[]');
+        deletedRecords = Array.isArray(v) ? v.filter(t => t && t.id && t.deletedAt) : [];
+    } catch (e) {
+        deletedRecords = [];
+    }
+}
+function saveDeletedToStorage() {
+    try { localStorage.setItem(DELETED_KEY, JSON.stringify(deletedRecords)); } catch (e) { /* 無視 */ }
+}
+function addTombstone(recordId) {
+    deletedRecords = deletedRecords.filter(t => t.id !== recordId);
+    deletedRecords.push({ id: recordId, deletedAt: new Date().toISOString() });
+    saveDeletedToStorage();
+}
 
 function getLastBackupAt() {
     try { return localStorage.getItem(LAST_BACKUP_KEY); } catch (e) { return null; }
 }
 function setLastBackupAt(iso) {
     try { localStorage.setItem(LAST_BACKUP_KEY, iso); } catch (e) { /* 無視 */ }
+}
+function getLastSyncAt() {
+    try { return localStorage.getItem(LAST_SYNC_KEY); } catch (e) { return null; }
+}
+function setLastSyncAt(iso) {
+    try { localStorage.setItem(LAST_SYNC_KEY, iso); } catch (e) { /* 無視 */ }
 }
 
 function formatBytes(n) {
@@ -1880,9 +1929,14 @@ function formatBytes(n) {
     return `${(n / 1024 / 1024 / 1024).toFixed(2)}GB`;
 }
 
+/* ---------- データ管理シート ---------- */
 async function openDataSheet() {
     document.getElementById('data-sheet').style.display = 'block';
     updateBodyScrollLock();
+    if (HAS_FS_ACCESS && !syncFileHandle) {
+        try { syncFileHandle = (await kvGet(SYNC_HANDLE_KEY)) || null; } catch (e) { syncFileHandle = null; }
+    }
+    renderSyncControls();
     await refreshDataStats();
 }
 
@@ -1904,11 +1958,10 @@ async function refreshDataStats() {
         if (navigator.storage && navigator.storage.estimate) {
             const est = await navigator.storage.estimate();
             usage = formatBytes(est.usage || 0);
-            if (est.quota) persistText = `利用可能な上限の目安：${formatBytes(est.quota)}。`;
         }
         if (navigator.storage && navigator.storage.persisted) {
             const persisted = await navigator.storage.persisted();
-            persistText += persisted
+            persistText = persisted
                 ? 'データはブラウザによる自動削除の対象外（永続化済み）です。'
                 : 'iPhoneでは「ホーム画面に追加」して使うと、データが自動削除されにくくなります。';
         }
@@ -1917,11 +1970,71 @@ async function refreshDataStats() {
     document.getElementById('stat-persist').textContent = persistText;
 
     const last = getLastBackupAt();
-    document.getElementById('stat-last-backup').textContent = last
-        ? `前回：${formatDisplayDateTime(last)}`
-        : 'まだ作成していません';
+    document.getElementById('stat-last-backup').textContent = last ? `（最後に書き出し：${formatDisplayDateTime(last)}）` : '';
+    const lastSync = getLastSyncAt();
+    document.getElementById('stat-last-sync').textContent = lastSync ? `前回：${formatDisplayDateTime(lastSync)}` : 'まだ同期していません';
 }
 
+const BTN_PRIMARY = 'w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 active:scale-[0.99] transition shadow-sm disabled:opacity-60';
+const BTN_SECONDARY = 'w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold text-brand-700 bg-brand-50 border border-brand-200 hover:bg-brand-100 active:scale-[0.99] transition cursor-pointer';
+const BTN_SMALL = 'flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-[0.99] transition disabled:opacity-60';
+
+function renderSyncControls() {
+    const el = document.getElementById('sync-controls');
+    if (!el) return;
+
+    if (!HAS_FS_ACCESS) {
+        // スマホ（iPhone など）
+        el.innerHTML = `
+            <label class="${BTN_SECONDARY}">
+                <span class="w-5 h-5 rounded-full bg-brand-600 text-white text-[11px] flex items-center justify-center">1</span>
+                同期ファイルを読み込む
+                <input type="file" accept=".json,application/json" class="sr-only" onchange="handleSyncFileInput(event)">
+            </label>
+            <button type="button" id="btn-sync-save" onclick="saveSyncFileMobile()" class="${BTN_PRIMARY}">
+                <span class="w-5 h-5 rounded-full bg-white text-brand-700 text-[11px] flex items-center justify-center">2</span>
+                <span id="btn-sync-save-text">同期ファイルに保存</span>
+            </button>
+            <div class="text-[11px] text-slate-500 leading-relaxed space-y-1 bg-slate-50 rounded-xl p-3 border border-slate-200/80">
+                <p><b class="text-slate-700">PCで整理したあと</b>は ①、<b class="text-slate-700">スマホで記録したあと</b>は ② を押します。両方押せば確実です。</p>
+                <p>① は OneDrive の「${SYNC_FILE_NAME}」を選びます。② は共有メニューで「"ファイル"に保存」→ OneDrive の同じ場所を選び、確認が出たら「置き換え」を選んでください。</p>
+            </div>`;
+        return;
+    }
+
+    // PC の Chrome / Edge
+    if (!syncFileHandle) {
+        el.innerHTML = `
+            <button type="button" onclick="pickSyncFile(false)" class="${BTN_PRIMARY}">
+                <i class="fa-solid fa-folder-open"></i>OneDrive の同期ファイルを選ぶ
+            </button>
+            <button type="button" onclick="pickSyncFile(true)" class="${BTN_SECONDARY}">
+                <i class="fa-solid fa-file-circle-plus"></i>まだ無いので新しく作る
+            </button>
+            <p class="text-[11px] text-slate-500 leading-relaxed">
+                最初の1回だけ、PCのOneDriveフォルダにある「${SYNC_FILE_NAME}」を選びます（無ければ「新しく作る」でOneDriveフォルダに保存）。次からは「同期する」ボタンを押すだけです。
+            </p>`;
+        return;
+    }
+
+    el.innerHTML = `
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
+            <span class="text-xs font-semibold text-slate-700 truncate"><i class="fa-regular fa-file-lines text-brand-600 mr-1.5"></i>${escapeHTML(syncFileHandle.name)}</span>
+            <button type="button" onclick="pickSyncFile(false)" class="text-[11px] font-semibold text-slate-500 underline shrink-0">変更</button>
+        </div>
+        <button type="button" id="btn-sync-both" onclick="syncWithFile('both')" class="${BTN_PRIMARY}">
+            <i class="fa-solid fa-arrows-rotate" id="sync-icon"></i><span id="btn-sync-both-text">同期する</span>
+        </button>
+        <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="syncWithFile('read')" class="${BTN_SMALL}"><i class="fa-solid fa-file-import"></i>読み込みだけ</button>
+            <button type="button" onclick="syncWithFile('write')" class="${BTN_SMALL}"><i class="fa-solid fa-file-export"></i>保存だけ</button>
+        </div>
+        <p class="text-[11px] text-slate-500 leading-relaxed">
+            「同期する」は、スマホの変更を読み込んでPCの記録とまとめ、その結果を同じファイルに保存します。PCで整理を始める前と終わったあとに押してください。
+        </p>`;
+}
+
+/* ---------- バックアップの作成・解析・統合 ---------- */
 function blobToDataURL(blob) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -1936,134 +2049,100 @@ async function dataURLToBlob(dataUrl) {
     return res.blob();
 }
 
-async function exportBackup() {
-    if (records.length === 0) {
-        showToast('バックアップする記録がありません', 'warning');
-        return;
-    }
-    const btn = document.getElementById('btn-export-backup');
-    const btnText = document.getElementById('btn-export-backup-text');
-    btn.disabled = true;
-    btnText.textContent = 'バックアップを作成中...';
-
+async function buildBackupBlob() {
+    const referenced = new Set(records.flatMap(r => r.photoIds || []));
+    let storedPhotos = [];
     try {
-        // 記録から参照されている写真だけを含める
-        const referenced = new Set(records.flatMap(r => r.photoIds || []));
-        let storedPhotos = [];
-        try {
-            storedPhotos = await photoTx('readonly', store => store.getAll());
-        } catch (e) {
-            console.warn('Photo DB read error:', e);
-        }
-
-        const photos = [];
-        for (const p of storedPhotos) {
-            if (!referenced.has(p.id) || !p.blob) continue;
-            photos.push({
-                id: p.id,
-                createdAt: p.createdAt || null,
-                image: await blobToDataURL(p.blob),
-                thumb: p.thumb ? await blobToDataURL(p.thumb) : null
-            });
-        }
-
-        const exportedAt = new Date().toISOString();
-        const payload = {
-            app: BACKUP_APP_ID,
-            version: BACKUP_VERSION,
-            exportedAt,
-            recordCount: records.length,
-            photoCount: photos.length,
-            records,
-            photos
-        };
-        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-        const d = new Date();
-        const fileName = `再訪問記録_バックアップ_${toYMD(d).replace(/-/g, '')}_${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
-
-        const saved = await shareOrDownloadFile(blob, fileName, 'application/json');
-        if (saved) {
-            setLastBackupAt(exportedAt);
-            renderBackupReminder();
-            await refreshDataStats();
-            showToast(`バックアップを作成しました（記録${records.length}件・写真${photos.length}枚・${formatBytes(blob.size)}）`, 'success');
-        }
-    } catch (err) {
-        console.error('Backup error:', err);
-        showToast('バックアップの作成に失敗しました', 'error');
-    } finally {
-        btn.disabled = false;
-        btnText.textContent = 'バックアップを作成（写真を含む）';
-    }
-}
-
-// スマホは共有シート（「"ファイル"に保存」など）、それ以外はダウンロード。成功したら true
-async function shareOrDownloadFile(blob, fileName, type) {
-    const file = new File([blob], fileName, { type });
-    const isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    if (isTouch && navigator.canShare && navigator.canShare({ files: [file] })) {
-        try {
-            await navigator.share({ files: [file], title: fileName });
-            return true;
-        } catch (err) {
-            if (err.name === 'AbortError') {
-                showToast('バックアップの保存をキャンセルしました', 'info');
-                return false;
-            }
-            console.warn('Share failed, fallback to download:', err);
-        }
-    }
-    downloadBlob(blob, fileName);
-    return true;
-}
-
-async function handleBackupFile(event) {
-    const input = event.target;
-    const file = input.files && input.files[0];
-    input.value = '';
-    if (!file) return;
-
-    let data;
-    try {
-        data = JSON.parse(await file.text());
+        storedPhotos = await photoTx('readonly', store => store.getAll());
     } catch (e) {
-        showToast('ファイルを読み込めませんでした（バックアップファイルか確認してください）', 'error');
-        return;
-    }
-    // 旧形式（記録の配列だけ）にも対応
-    if (Array.isArray(data)) data = { app: BACKUP_APP_ID, records: data, photos: [] };
-    if (!data || data.app !== BACKUP_APP_ID || !Array.isArray(data.records)) {
-        showToast('このアプリのバックアップファイルではありません', 'error');
-        return;
+        console.warn('Photo DB read error:', e);
     }
 
-    const validRecords = data.records.filter(r => r && typeof r.id === 'string' && typeof r.address === 'string');
-    const photos = Array.isArray(data.photos) ? data.photos : [];
-    const existingIds = new Set(records.map(r => r.id));
-    const newCount = validRecords.filter(r => !existingIds.has(r.id)).length;
-    const when = data.exportedAt ? formatDisplayDateTime(data.exportedAt) : '日時不明';
+    const photos = [];
+    for (const p of storedPhotos) {
+        if (!referenced.has(p.id) || !p.blob) continue;
+        photos.push({
+            id: p.id,
+            createdAt: p.createdAt || null,
+            image: await blobToDataURL(p.blob),
+            thumb: p.thumb ? await blobToDataURL(p.thumb) : null
+        });
+    }
 
-    openConfirmDialog(
-        'バックアップから復元',
-        `作成日時：${when}\n記録 ${validRecords.length}件（うち新規 ${newCount}件）・写真 ${photos.length}枚\n\n今の記録に統合します。同じ記録がある場合は、更新日時が新しい方を残します。`,
-        () => importBackupData(validRecords, photos),
-        '復元する',
-        'primary'
-    );
+    const payload = {
+        app: BACKUP_APP_ID,
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        recordCount: records.length,
+        photoCount: photos.length,
+        records,
+        photos,
+        deleted: deletedRecords
+    };
+    return { payload, blob: new Blob([JSON.stringify(payload)], { type: 'application/json' }) };
 }
 
-async function importBackupData(importRecords, importPhotos) {
-    showToast('復元しています...', 'info');
+function parseBackupText(text) {
+    let data = JSON.parse(text);
+    if (Array.isArray(data)) data = { app: BACKUP_APP_ID, records: data, photos: [] }; // 旧形式
+    if (!data || data.app !== BACKUP_APP_ID || !Array.isArray(data.records)) {
+        throw new Error('NOT_BACKUP');
+    }
+    return data;
+}
+
+const timeOf = iso => Date.parse(iso || 0) || 0;
+
+// 他の端末のデータを今の記録にまとめる（新しい方を残す・削除も反映）
+async function applyBackupData(data) {
+    const importRecords = data.records.filter(r => r && typeof r.id === 'string' && typeof r.address === 'string');
+    const importPhotos = Array.isArray(data.photos) ? data.photos : [];
+    const importDeleted = Array.isArray(data.deleted) ? data.deleted.filter(t => t && t.id && t.deletedAt) : [];
+
+    // 1. 削除記録をまとめる
+    const tomb = new Map(deletedRecords.map(t => [t.id, t.deletedAt]));
+    for (const t of importDeleted) {
+        if (!tomb.has(t.id) || timeOf(t.deletedAt) > timeOf(tomb.get(t.id))) tomb.set(t.id, t.deletedAt);
+    }
+
+    // 2. 記録をまとめる（同じIDは更新日時が新しい方）
+    const before = new Map(records.map(r => [r.id, r]));
+    const byId = new Map(before);
+    const replaced = new Set();
+    for (const r of importRecords) {
+        const cur = byId.get(r.id);
+        if (!cur) {
+            byId.set(r.id, r);
+        } else if (timeOf(r.updatedAt) > timeOf(cur.updatedAt)) {
+            byId.set(r.id, r);
+            replaced.add(r.id);
+        }
+    }
+
+    // 3. 削除を反映（削除より後に編集された記録は残す）
+    for (const [id, deletedAt] of tomb) {
+        const r = byId.get(id);
+        if (r && timeOf(r.updatedAt) <= timeOf(deletedAt)) byId.delete(id);
+    }
+
+    const finalRecords = [...byId.values()];
+    const added = finalRecords.filter(r => !before.has(r.id)).length;
+    const updated = finalRecords.filter(r => replaced.has(r.id)).length;
+    const removedRecs = [...before.values()].filter(r => !byId.has(r.id));
+
+    // 4. 写真：まだこの端末に無いものだけ取り込む
+    const needed = new Set(finalRecords.flatMap(r => r.photoIds || []));
+    let existingIds = new Set();
+    try { existingIds = new Set(await photoTx('readonly', store => store.getAllKeys())); } catch (e) { /* 無視 */ }
     let photoOk = 0;
     let photoNg = 0;
-
-    // 写真を少しずつIndexedDBへ
+    const toImport = importPhotos.filter(p => p && p.id && needed.has(p.id) && !existingIds.has(p.id));
     const BATCH = 10;
-    for (let i = 0; i < importPhotos.length; i += BATCH) {
+    for (let i = 0; i < toImport.length; i += BATCH) {
         const batch = [];
-        for (const p of importPhotos.slice(i, i + BATCH)) {
+        for (const p of toImport.slice(i, i + BATCH)) {
             try {
-                if (!p || !p.id || !p.image) throw new Error('INVALID');
+                if (!p.image) throw new Error('INVALID');
                 batch.push({
                     id: p.id,
                     createdAt: p.createdAt || null,
@@ -2085,30 +2164,285 @@ async function importBackupData(importRecords, importPhotos) {
         }
     }
 
-    // 記録を統合（同じIDは更新日時が新しい方を採用）
-    const byId = new Map(records.map(r => [r.id, r]));
-    let added = 0;
-    let updated = 0;
-    for (const r of importRecords) {
-        const cur = byId.get(r.id);
-        if (!cur) {
-            byId.set(r.id, r);
-            added++;
-        } else if ((Date.parse(r.updatedAt || 0) || 0) > (Date.parse(cur.updatedAt || 0) || 0)) {
-            byId.set(r.id, r);
-            updated++;
-        }
+    // 5. 削除された記録だけが使っていた写真を消す
+    const orphanPhotos = removedRecs.flatMap(r => r.photoIds || []).filter(id => !needed.has(id));
+    if (orphanPhotos.length) {
+        orphanPhotos.forEach(evictThumbCache);
+        deletePhotos(orphanPhotos).catch(err => console.warn('Photo delete error:', err));
     }
-    records = [...byId.values()];
+
+    deletedRecords = [...tomb].map(([id, deletedAt]) => ({ id, deletedAt }));
+    saveDeletedToStorage();
+    records = finalRecords;
     saveRecordsToStorage();
     requestPersistentStorage();
     thumbUrlCache.forEach(url => URL.revokeObjectURL(url));
     thumbUrlCache.clear();
     refreshAll();
-    await refreshDataStats();
 
-    showToast(`復元しました：新規${added}件・更新${updated}件・写真${photoOk}枚`, 'success');
-    if (photoNg > 0) showToast(`${photoNg}枚の写真を復元できませんでした`, 'warning');
+    return { added, updated, removed: removedRecs.length, photoOk, photoNg };
+}
+
+function syncResultMessage(stats) {
+    if (!stats) return '';
+    const parts = [];
+    if (stats.added) parts.push(`追加${stats.added}件`);
+    if (stats.updated) parts.push(`更新${stats.updated}件`);
+    if (stats.removed) parts.push(`削除${stats.removed}件`);
+    if (stats.photoOk) parts.push(`写真${stats.photoOk}枚`);
+    return parts.length ? parts.join('・') : '変更なし';
+}
+
+/* ---------- PC：同期ファイルを直接読み書き ---------- */
+async function kvGet(key) {
+    return idbTx('kv', 'readonly', store => store.get(key));
+}
+async function kvSet(key, value) {
+    return idbTx('kv', 'readwrite', store => { store.put(value, key); });
+}
+
+async function ensureHandlePermission(handle) {
+    const opts = { mode: 'readwrite' };
+    if ((await handle.queryPermission(opts)) === 'granted') return true;
+    return (await handle.requestPermission(opts)) === 'granted';
+}
+
+async function pickSyncFile(createNew = false) {
+    const types = [{ description: '同期ファイル', accept: { 'application/json': ['.json'] } }];
+    try {
+        let handle;
+        if (createNew) {
+            handle = await window.showSaveFilePicker({ suggestedName: SYNC_FILE_NAME, types });
+        } else {
+            [handle] = await window.showOpenFilePicker({ types, multiple: false });
+        }
+        syncFileHandle = handle;
+        try { await kvSet(SYNC_HANDLE_KEY, handle); } catch (e) { console.warn('Handle save failed:', e); }
+        renderSyncControls();
+        await syncWithFile(createNew ? 'write' : 'both');
+    } catch (err) {
+        if (err.name !== 'AbortError') {
+            console.error(err);
+            showToast('ファイルを選べませんでした', 'error');
+        }
+    }
+}
+
+function setSyncBusy(busy, label) {
+    const btn = document.getElementById('btn-sync-both');
+    if (!btn) return;
+    btn.disabled = busy;
+    document.getElementById('sync-icon').className = busy ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-arrows-rotate';
+    document.getElementById('btn-sync-both-text').textContent = busy ? (label || '同期中...') : '同期する';
+}
+
+// mode: 'both'（読み込み→統合→保存） | 'read' | 'write'
+async function syncWithFile(mode = 'both') {
+    if (syncBusy) return;
+    if (!syncFileHandle) return pickSyncFile(false);
+    if (mode === 'write' && records.length === 0) {
+        showToast('記録が無いため保存しませんでした（ファイルの中身を守るため）', 'warning');
+        return;
+    }
+
+    syncBusy = true;
+    setSyncBusy(true);
+    try {
+        if (!(await ensureHandlePermission(syncFileHandle))) {
+            showToast('ファイルへのアクセスが許可されませんでした', 'warning');
+            return;
+        }
+
+        let stats = null;
+        if (mode !== 'write') {
+            setSyncBusy(true, '読み込み中...');
+            const file = await syncFileHandle.getFile();
+            if (file.size > 0) {
+                stats = await applyBackupData(parseBackupText(await file.text()));
+            }
+        }
+        if (mode !== 'read') {
+            setSyncBusy(true, '保存中...');
+            const { blob, payload } = await buildBackupBlob();
+            const writable = await syncFileHandle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            setLastBackupAt(payload.exportedAt);
+        }
+        setLastSyncAt(new Date().toISOString());
+
+        const msg = mode === 'write' ? '同期ファイルに保存しました'
+            : mode === 'read' ? `読み込みました（${syncResultMessage(stats)}）`
+            : `同期しました（${syncResultMessage(stats)}）`;
+        showToast(msg, 'success');
+    } catch (err) {
+        console.error('Sync error:', err);
+        if (err.name === 'NotFoundError') {
+            syncFileHandle = null;
+            showToast('同期ファイルが見つかりません。選び直してください', 'error');
+        } else if (err.message === 'NOT_BACKUP' || err instanceof SyntaxError) {
+            showToast('選んだファイルはこのアプリの同期ファイルではありません', 'error');
+        } else {
+            showToast('同期できませんでした', 'error');
+        }
+    } finally {
+        syncBusy = false;
+        setSyncBusy(false);
+        renderSyncControls();
+        refreshDataStats();
+    }
+}
+
+/* ---------- スマホ：①読み込む ②保存する ---------- */
+async function handleSyncFileInput(event) {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    const stats = await importBackupFile(file);
+    if (stats) {
+        setLastSyncAt(new Date().toISOString());
+        refreshDataStats();
+        showToast(`読み込みました（${syncResultMessage(stats)}）`, 'success');
+    }
+}
+
+async function saveSyncFileMobile() {
+    if (records.length === 0) {
+        showToast('保存する記録がありません', 'warning');
+        return;
+    }
+    const btn = document.getElementById('btn-sync-save');
+    const text = document.getElementById('btn-sync-save-text');
+    btn.disabled = true;
+    text.textContent = '準備中...';
+    try {
+        const { blob, payload } = await buildBackupBlob();
+        const saved = await shareOrDownloadFile(blob, SYNC_FILE_NAME, 'application/json');
+        if (saved) {
+            setLastBackupAt(payload.exportedAt);
+            setLastSyncAt(payload.exportedAt);
+            renderBackupReminder();
+            refreshDataStats();
+            showToast('同期ファイルを書き出しました', 'success');
+        }
+    } catch (err) {
+        console.error('Sync save error:', err);
+        showToast('同期ファイルを作れませんでした', 'error');
+    } finally {
+        btn.disabled = false;
+        text.textContent = '同期ファイルに保存';
+    }
+}
+
+// ファイルを読み込んで統合。成功したら統計を返す
+async function importBackupFile(file) {
+    let data;
+    try {
+        data = parseBackupText(await file.text());
+    } catch (e) {
+        showToast('このアプリの同期・バックアップファイルではありません', 'error');
+        return null;
+    }
+    try {
+        return await applyBackupData(data);
+    } catch (e) {
+        console.error('Import error:', e);
+        showToast('読み込みに失敗しました', 'error');
+        return null;
+    }
+}
+
+/* ---------- 予備のバックアップ（日付つき）と復元 ---------- */
+async function exportBackup() {
+    if (records.length === 0) {
+        showToast('バックアップする記録がありません', 'warning');
+        return;
+    }
+    const btn = document.getElementById('btn-export-backup');
+    btn.disabled = true;
+    try {
+        const { blob, payload } = await buildBackupBlob();
+        const d = new Date();
+        const fileName = `再訪問記録_バックアップ_${toYMD(d).replace(/-/g, '')}_${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
+        const saved = await shareOrDownloadFile(blob, fileName, 'application/json');
+        if (saved) {
+            setLastBackupAt(payload.exportedAt);
+            renderBackupReminder();
+            await refreshDataStats();
+            showToast(`バックアップを保存しました（記録${records.length}件・写真${payload.photoCount}枚・${formatBytes(blob.size)}）`, 'success');
+        }
+    } catch (err) {
+        console.error('Backup error:', err);
+        showToast('バックアップの作成に失敗しました', 'error');
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// スマホは共有シート、それ以外はダウンロード。成功したら true
+async function shareOrDownloadFile(blob, fileName, type) {
+    const file = new File([blob], fileName, { type });
+    const isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (isTouch && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+            await navigator.share({ files: [file], title: fileName });
+            return true;
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                showToast('保存をキャンセルしました', 'info');
+                return false;
+            }
+            console.warn('Share failed, fallback to download:', err);
+        }
+    }
+    downloadBlob(blob, fileName);
+    return true;
+}
+
+function handleBackupFile(event) {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    confirmImportFile(file);
+}
+
+function confirmImportFile(file) {
+    openConfirmDialog(
+        'ファイルから復元',
+        `「${file.name}」を読み込み、今の記録にまとめます。\n同じ記録は新しい方を残し、削除された記録は削除します。`,
+        async () => {
+            const stats = await importBackupFile(file);
+            if (stats) {
+                refreshDataStats();
+                showToast(`復元しました（${syncResultMessage(stats)}）`, 'success');
+                if (stats.photoNg > 0) showToast(`${stats.photoNg}枚の写真を復元できませんでした`, 'warning');
+            }
+        },
+        '読み込む',
+        'primary'
+    );
+}
+
+// PC：ファイルを画面にドラッグ＆ドロップで復元
+function setupDragDrop() {
+    window.addEventListener('dragover', e => {
+        if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+        }
+    });
+    window.addEventListener('drop', e => {
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+        e.preventDefault();
+        if (!/\.json$/i.test(file.name)) {
+            showToast('同期・バックアップファイル（.json）をドロップしてください', 'warning');
+            return;
+        }
+        confirmImportFile(file);
+    });
 }
 
 /* ==========================================================================
