@@ -7,6 +7,7 @@
  * - バックアップ（写真込みJSON）と復元
  */
 
+const APP_BUILD = '2026-12-26';
 const STORAGE_KEY = 'revisit_tracker_records_v1';
 const LAST_BACKUP_KEY = 'revisit_tracker_last_backup_at';
 const BACKUP_REMIND_DAYS = 7;
@@ -1937,6 +1938,7 @@ async function openDataSheet() {
         try { syncFileHandle = (await kvGet(SYNC_HANDLE_KEY)) || null; } catch (e) { syncFileHandle = null; }
     }
     renderSyncControls();
+    document.getElementById('app-version').textContent = `アプリのバージョン：${APP_BUILD}`;
     await refreshDataStats();
 }
 
@@ -1995,6 +1997,10 @@ function renderSyncControls() {
                 <span class="w-5 h-5 rounded-full bg-white text-brand-700 text-[11px] flex items-center justify-center">2</span>
                 <span id="btn-sync-save-text">同期ファイルに保存</span>
             </button>
+            <label class="block text-center text-[11px] font-semibold text-rose-600 underline py-1 cursor-pointer">
+                この端末をファイルの内容に合わせる（この端末にだけある記録を消す）
+                <input type="file" accept=".json,application/json" class="sr-only" onchange="handleReplaceFileInput(event)">
+            </label>
             <div class="text-[11px] text-slate-500 leading-relaxed space-y-1 bg-slate-50 rounded-xl p-3 border border-slate-200/80">
                 <p><b class="text-slate-700">PCで整理したあと</b>は ①、<b class="text-slate-700">スマホで記録したあと</b>は ② を押します。両方押せば確実です。</p>
                 <p>① は OneDrive の「${SYNC_FILE_NAME}」を選びます。② は共有メニューで「"ファイル"に保存」→ OneDrive の同じ場所を選び、確認が出たら「置き換え」を選んでください。</p>
@@ -2029,6 +2035,9 @@ function renderSyncControls() {
             <button type="button" onclick="syncWithFile('read')" class="${BTN_SMALL}"><i class="fa-solid fa-file-import"></i>読み込みだけ</button>
             <button type="button" onclick="syncWithFile('write')" class="${BTN_SMALL}"><i class="fa-solid fa-file-export"></i>保存だけ</button>
         </div>
+        <button type="button" onclick="replaceFromSyncFile()" class="w-full text-[11px] font-semibold text-rose-600 underline py-1">
+            PCを同期ファイル（スマホ）の内容に合わせる（PCにだけある記録を消す）
+        </button>
         <p class="text-[11px] text-slate-500 leading-relaxed">
             「同期する」は、スマホの変更を読み込んでPCの記録とまとめ、その結果を同じファイルに保存します。PCで整理を始める前と終わったあとに押してください。
         </p>`;
@@ -2130,7 +2139,23 @@ async function applyBackupData(data) {
     const updated = finalRecords.filter(r => replaced.has(r.id)).length;
     const removedRecs = [...before.values()].filter(r => !byId.has(r.id));
 
-    // 4. 写真：まだこの端末に無いものだけ取り込む
+    const { photoOk, photoNg } = await syncPhotosFor(finalRecords, importPhotos, removedRecs);
+
+    deletedRecords = [...tomb].map(([id, deletedAt]) => ({ id, deletedAt }));
+    saveDeletedToStorage();
+    records = finalRecords;
+    saveRecordsToStorage();
+    requestPersistentStorage();
+    thumbUrlCache.forEach(url => URL.revokeObjectURL(url));
+    thumbUrlCache.clear();
+    refreshAll();
+
+    return { added, updated, removed: removedRecs.length, photoOk, photoNg };
+}
+
+// 写真の取り込みと、不要になった写真の削除
+async function syncPhotosFor(finalRecords, importPhotos, removedRecs) {
+    // まだこの端末に無い写真だけ取り込む
     const needed = new Set(finalRecords.flatMap(r => r.photoIds || []));
     let existingIds = new Set();
     try { existingIds = new Set(await photoTx('readonly', store => store.getAllKeys())); } catch (e) { /* 無視 */ }
@@ -2164,23 +2189,133 @@ async function applyBackupData(data) {
         }
     }
 
-    // 5. 削除された記録だけが使っていた写真を消す
+    // 消えた記録だけが使っていた写真を消す
     const orphanPhotos = removedRecs.flatMap(r => r.photoIds || []).filter(id => !needed.has(id));
     if (orphanPhotos.length) {
         orphanPhotos.forEach(evictThumbCache);
         deletePhotos(orphanPhotos).catch(err => console.warn('Photo delete error:', err));
     }
 
+    return { photoOk, photoNg };
+}
+
+// 「内容に合わせる」：この端末の記録を、ファイルの内容と同じにする（ファイルに無い記録は削除）
+function planReplace(data) {
+    const importRecords = data.records.filter(r => r && typeof r.id === 'string' && typeof r.address === 'string');
+    const importIds = new Set(importRecords.map(r => r.id));
+    const removed = records.filter(r => !importIds.has(r.id));
+    return { importRecords, removed };
+}
+
+async function replaceWithBackupData(data) {
+    const { importRecords, removed } = planReplace(data);
+    const importPhotos = Array.isArray(data.photos) ? data.photos : [];
+    const importDeleted = Array.isArray(data.deleted) ? data.deleted.filter(t => t && t.id && t.deletedAt) : [];
+    const now = new Date().toISOString();
+
+    const tomb = new Map(deletedRecords.map(t => [t.id, t.deletedAt]));
+    for (const t of importDeleted) {
+        if (!tomb.has(t.id) || timeOf(t.deletedAt) > timeOf(tomb.get(t.id))) tomb.set(t.id, t.deletedAt);
+    }
+    // ファイルに無い記録には削除の印を付け、他の端末からも戻ってこないようにする
+    for (const r of removed) tomb.set(r.id, now);
+    for (const r of importRecords) tomb.delete(r.id);
+
+    const { photoOk, photoNg } = await syncPhotosFor(importRecords, importPhotos, removed);
+
     deletedRecords = [...tomb].map(([id, deletedAt]) => ({ id, deletedAt }));
     saveDeletedToStorage();
-    records = finalRecords;
+    records = importRecords;
     saveRecordsToStorage();
-    requestPersistentStorage();
     thumbUrlCache.forEach(url => URL.revokeObjectURL(url));
     thumbUrlCache.clear();
     refreshAll();
+    return { added: 0, updated: 0, removed: removed.length, photoOk, photoNg };
+}
 
-    return { added, updated, removed: removedRecs.length, photoOk, photoNg };
+function replaceConfirmMessage(removed, fileCount) {
+    if (removed.length === 0) return null;
+    const names = [...new Set(removed.map(r => placeTitle(r)))];
+    const list = names.slice(0, 8).map(n => '・' + n).join('\n') + (names.length > 8 ? `\n…ほか${names.length - 8}か所` : '');
+    return `この端末にだけある記録 ${removed.length}件を削除し、同期ファイル（記録 ${fileCount}件）と同じ内容にします。\n\n${list}\n\n念のため、削除する前の状態を予備のバックアップとして保存します。`;
+}
+
+async function saveSafetyBackup() {
+    const { blob } = await buildBackupBlob();
+    const d = new Date();
+    downloadBlob(blob, `再訪問記録_置き換え前_${toYMD(d).replace(/-/g, '')}_${pad2(d.getHours())}${pad2(d.getMinutes())}.json`);
+}
+
+// PC：同期ファイルの内容に合わせる
+async function replaceFromSyncFile() {
+    if (syncBusy || !syncFileHandle) return;
+    try {
+        if (!(await ensureHandlePermission(syncFileHandle))) {
+            showToast('ファイルへのアクセスが許可されませんでした', 'warning');
+            return;
+        }
+        const data = parseBackupText(await (await syncFileHandle.getFile()).text());
+        const { importRecords, removed } = planReplace(data);
+        const msg = replaceConfirmMessage(removed, importRecords.length);
+        if (!msg) {
+            showToast('この端末にだけある記録はありません。「同期する」で最新にできます', 'info');
+            return;
+        }
+        openConfirmDialog('同期ファイルの内容に合わせる', msg, async () => {
+            syncBusy = true;
+            setSyncBusy(true, '置き換え中...');
+            try {
+                await saveSafetyBackup();
+                const stats = await replaceWithBackupData(data);
+                // 削除の印をファイルにも書き込み、スマホにも伝える
+                const { blob, payload } = await buildBackupBlob();
+                const writable = await syncFileHandle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+                setLastBackupAt(payload.exportedAt);
+                setLastSyncAt(payload.exportedAt);
+                showToast(`同期ファイルの内容に合わせました（${stats.removed}件を削除）`, 'success');
+            } catch (err) {
+                console.error('Replace error:', err);
+                showToast('置き換えできませんでした', 'error');
+            } finally {
+                syncBusy = false;
+                setSyncBusy(false);
+                renderSyncControls();
+                refreshDataStats();
+            }
+        }, '削除して合わせる');
+    } catch (err) {
+        console.error(err);
+        showToast(err.message === 'NOT_BACKUP' ? '同期ファイルではありません' : '同期ファイルを読めませんでした', 'error');
+    }
+}
+
+// スマホ：選んだファイルの内容に合わせる
+async function handleReplaceFileInput(event) {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    let data;
+    try {
+        data = parseBackupText(await file.text());
+    } catch (e) {
+        showToast('このアプリの同期・バックアップファイルではありません', 'error');
+        return;
+    }
+    const { importRecords, removed } = planReplace(data);
+    const msg = replaceConfirmMessage(removed, importRecords.length);
+    if (!msg) {
+        showToast('この端末にだけある記録はありません。「① 読み込む」で最新にできます', 'info');
+        return;
+    }
+    openConfirmDialog('ファイルの内容に合わせる', msg.replace('\n\n念のため、削除する前の状態を予備のバックアップとして保存します。', '\n\n心配なときは、先に「日付つきで保存」で控えを残してください。'), async () => {
+        const stats = await replaceWithBackupData(data);
+        setLastSyncAt(new Date().toISOString());
+        refreshDataStats();
+        showToast(`ファイルの内容に合わせました（${stats.removed}件を削除）`, 'success');
+    }, '削除して合わせる');
 }
 
 function syncResultMessage(stats) {
