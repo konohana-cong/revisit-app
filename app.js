@@ -7,7 +7,7 @@
  * - バックアップ（写真込みJSON）と復元
  */
 
-const APP_BUILD = '2026-12-26';
+const APP_BUILD = '2026-12-26b';
 const STORAGE_KEY = 'revisit_tracker_records_v1';
 const LAST_BACKUP_KEY = 'revisit_tracker_last_backup_at';
 const BACKUP_REMIND_DAYS = 7;
@@ -1884,12 +1884,13 @@ const BACKUP_VERSION = 3;
 const DELETED_KEY = 'revisit_tracker_deleted_v1';
 const LAST_SYNC_KEY = 'revisit_tracker_last_sync_at';
 const SYNC_FILE_NAME = '再訪問記録_同期.json';
-const SYNC_HANDLE_KEY = 'syncFileHandle';
-const HAS_FS_ACCESS = typeof window.showOpenFilePicker === 'function'
+const SYNC_PREFIX = '再訪問記録_同期';
+const SYNC_DIR_KEY = 'syncDirHandle';
+const HAS_FS_ACCESS = typeof window.showDirectoryPicker === 'function'
     && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
 let deletedRecords = []; // [{ id, deletedAt }]
-let syncFileHandle = null;
+let syncDirHandle = null;
 let syncBusy = false;
 
 /* ---------- 削除記録・各種日時 ---------- */
@@ -1934,8 +1935,8 @@ function formatBytes(n) {
 async function openDataSheet() {
     document.getElementById('data-sheet').style.display = 'block';
     updateBodyScrollLock();
-    if (HAS_FS_ACCESS && !syncFileHandle) {
-        try { syncFileHandle = (await kvGet(SYNC_HANDLE_KEY)) || null; } catch (e) { syncFileHandle = null; }
+    if (HAS_FS_ACCESS && !syncDirHandle) {
+        try { syncDirHandle = (await kvGet(SYNC_DIR_KEY)) || null; } catch (e) { syncDirHandle = null; }
     }
     renderSyncControls();
     document.getElementById('app-version').textContent = `アプリのバージョン：${APP_BUILD}`;
@@ -1995,38 +1996,36 @@ function renderSyncControls() {
             </label>
             <button type="button" id="btn-sync-save" onclick="saveSyncFileMobile()" class="${BTN_PRIMARY}">
                 <span class="w-5 h-5 rounded-full bg-white text-brand-700 text-[11px] flex items-center justify-center">2</span>
-                <span id="btn-sync-save-text">同期ファイルに保存</span>
+                <span id="btn-sync-save-text">同期フォルダに保存</span>
             </button>
             <label class="block text-center text-[11px] font-semibold text-rose-600 underline py-1 cursor-pointer">
                 この端末をファイルの内容に合わせる（この端末にだけある記録を消す）
                 <input type="file" accept=".json,application/json" class="sr-only" onchange="handleReplaceFileInput(event)">
             </label>
             <div class="text-[11px] text-slate-500 leading-relaxed space-y-1 bg-slate-50 rounded-xl p-3 border border-slate-200/80">
-                <p><b class="text-slate-700">PCで整理したあと</b>は ①、<b class="text-slate-700">スマホで記録したあと</b>は ② を押します。両方押せば確実です。</p>
-                <p>① は OneDrive の「${SYNC_FILE_NAME}」を選びます。② は共有メニューで「"ファイル"に保存」→ OneDrive の同じ場所を選び、確認が出たら「置き換え」を選んでください。</p>
+                <p><b class="text-slate-700">スマホで記録したあと</b>は ②、<b class="text-slate-700">PCで整理したあと</b>は ① を押します。</p>
+                <p>② は共有メニューで「"ファイル"に保存」→ OneDrive の同期フォルダを選んで「保存」。毎回、日時入りの新しいファイルになるので「置き換え」は不要です。</p>
+                <p>① は同期フォルダの「${SYNC_FILE_NAME}」を選びます。</p>
             </div>`;
         return;
     }
 
     // PC の Chrome / Edge
-    if (!syncFileHandle) {
+    if (!syncDirHandle) {
         el.innerHTML = `
-            <button type="button" onclick="pickSyncFile(false)" class="${BTN_PRIMARY}">
-                <i class="fa-solid fa-folder-open"></i>OneDrive の同期ファイルを選ぶ
-            </button>
-            <button type="button" onclick="pickSyncFile(true)" class="${BTN_SECONDARY}">
-                <i class="fa-solid fa-file-circle-plus"></i>まだ無いので新しく作る
+            <button type="button" onclick="pickSyncFolder()" class="${BTN_PRIMARY}">
+                <i class="fa-solid fa-folder-open"></i>OneDrive の同期フォルダを選ぶ
             </button>
             <p class="text-[11px] text-slate-500 leading-relaxed">
-                最初の1回だけ、PCのOneDriveフォルダにある「${SYNC_FILE_NAME}」を選びます（無ければ「新しく作る」でOneDriveフォルダに保存）。次からは「同期する」ボタンを押すだけです。
+                PCのOneDriveの中に、例えば「再訪問記録」というフォルダを作って選んでください（最初の1回だけ）。スマホの「② 同期フォルダに保存」でも同じフォルダを選びます。次からは「同期する」を押すだけです。
             </p>`;
         return;
     }
 
     el.innerHTML = `
         <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
-            <span class="text-xs font-semibold text-slate-700 truncate"><i class="fa-regular fa-file-lines text-brand-600 mr-1.5"></i>${escapeHTML(syncFileHandle.name)}</span>
-            <button type="button" onclick="pickSyncFile(false)" class="text-[11px] font-semibold text-slate-500 underline shrink-0">変更</button>
+            <span class="text-xs font-semibold text-slate-700 truncate"><i class="fa-regular fa-folder text-brand-600 mr-1.5"></i>${escapeHTML(syncDirHandle.name)}</span>
+            <button type="button" onclick="pickSyncFolder()" class="text-[11px] font-semibold text-slate-500 underline shrink-0">変更</button>
         </div>
         <button type="button" id="btn-sync-both" onclick="syncWithFile('both')" class="${BTN_PRIMARY}">
             <i class="fa-solid fa-arrows-rotate" id="sync-icon"></i><span id="btn-sync-both-text">同期する</span>
@@ -2036,10 +2035,10 @@ function renderSyncControls() {
             <button type="button" onclick="syncWithFile('write')" class="${BTN_SMALL}"><i class="fa-solid fa-file-export"></i>保存だけ</button>
         </div>
         <button type="button" onclick="replaceFromSyncFile()" class="w-full text-[11px] font-semibold text-rose-600 underline py-1">
-            PCを同期ファイル（スマホ）の内容に合わせる（PCにだけある記録を消す）
+            PCをスマホの最新ファイルの内容に合わせる（PCにだけある記録を消す）
         </button>
         <p class="text-[11px] text-slate-500 leading-relaxed">
-            「同期する」は、スマホの変更を読み込んでPCの記録とまとめ、その結果を同じファイルに保存します。PCで整理を始める前と終わったあとに押してください。
+            「同期する」は、フォルダにあるスマホのファイルをすべて読み込んでPCの記録とまとめ、「${SYNC_FILE_NAME}」に保存します。読み込み済みのスマホのファイルは自動で片付けます。
         </p>`;
 }
 
@@ -2246,35 +2245,38 @@ async function saveSafetyBackup() {
     downloadBlob(blob, `再訪問記録_置き換え前_${toYMD(d).replace(/-/g, '')}_${pad2(d.getHours())}${pad2(d.getMinutes())}.json`);
 }
 
-// PC：同期ファイルの内容に合わせる
 async function replaceFromSyncFile() {
-    if (syncBusy || !syncFileHandle) return;
+    if (syncBusy || !syncDirHandle) return;
     try {
-        if (!(await ensureHandlePermission(syncFileHandle))) {
-            showToast('ファイルへのアクセスが許可されませんでした', 'warning');
+        if (!(await ensureHandlePermission(syncDirHandle))) {
+            showToast('フォルダへのアクセスが許可されませんでした', 'warning');
             return;
         }
-        const data = parseBackupText(await (await syncFileHandle.getFile()).text());
+        const files = await listSyncFiles(syncDirHandle);
+        const phoneFiles = files.filter(f => f.name !== SYNC_FILE_NAME);
+        const source = phoneFiles.length ? phoneFiles[phoneFiles.length - 1] : files.find(f => f.name === SYNC_FILE_NAME);
+        if (!source) {
+            showToast('同期フォルダにファイルがありません。先にスマホで「② 同期フォルダに保存」をしてください', 'warning');
+            return;
+        }
+        const data = parseBackupText(await source.file.text());
         const { importRecords, removed } = planReplace(data);
         const msg = replaceConfirmMessage(removed, importRecords.length);
         if (!msg) {
-            showToast('この端末にだけある記録はありません。「同期する」で最新にできます', 'info');
+            showToast('PCにだけある記録はありません。「同期する」で最新にできます', 'info');
             return;
         }
-        openConfirmDialog('同期ファイルの内容に合わせる', msg, async () => {
+        const sourceLabel = `使うファイル：${source.name}（${formatDisplayDateTime(new Date(source.file.lastModified).toISOString())}）\n\n`;
+        openConfirmDialog('スマホの内容に合わせる', sourceLabel + msg, async () => {
             syncBusy = true;
             setSyncBusy(true, '置き換え中...');
             try {
                 await saveSafetyBackup();
                 const stats = await replaceWithBackupData(data);
-                // 削除の印をファイルにも書き込み、スマホにも伝える
-                const { blob, payload } = await buildBackupBlob();
-                const writable = await syncFileHandle.createWritable();
-                await writable.write(blob);
-                await writable.close();
-                setLastBackupAt(payload.exportedAt);
-                setLastSyncAt(payload.exportedAt);
-                showToast(`同期ファイルの内容に合わせました（${stats.removed}件を削除）`, 'success');
+                await writeMainSyncFile(syncDirHandle);
+                await removeExtraSyncFiles(syncDirHandle, files);
+                setLastSyncAt(new Date().toISOString());
+                showToast(`スマホの内容に合わせました（${stats.removed}件を削除）`, 'success');
             } catch (err) {
                 console.error('Replace error:', err);
                 showToast('置き換えできませんでした', 'error');
@@ -2287,7 +2289,7 @@ async function replaceFromSyncFile() {
         }, '削除して合わせる');
     } catch (err) {
         console.error(err);
-        showToast(err.message === 'NOT_BACKUP' ? '同期ファイルではありません' : '同期ファイルを読めませんでした', 'error');
+        showToast(err.message === 'NOT_BACKUP' ? '同期ファイルではありません' : '同期フォルダを読めませんでした', 'error');
     }
 }
 
@@ -2342,23 +2344,53 @@ async function ensureHandlePermission(handle) {
     return (await handle.requestPermission(opts)) === 'granted';
 }
 
-async function pickSyncFile(createNew = false) {
-    const types = [{ description: '同期ファイル', accept: { 'application/json': ['.json'] } }];
-    try {
-        let handle;
-        if (createNew) {
-            handle = await window.showSaveFilePicker({ suggestedName: SYNC_FILE_NAME, types });
-        } else {
-            [handle] = await window.showOpenFilePicker({ types, multiple: false });
+// PC：同期フォルダの中の「再訪問記録_同期…json」を一覧
+async function listSyncFiles(dir) {
+    const out = [];
+    for await (const [name, handle] of dir.entries()) {
+        if (handle.kind === 'file' && name.startsWith(SYNC_PREFIX) && /\.json$/i.test(name)) {
+            out.push({ name, handle, file: await handle.getFile() });
         }
-        syncFileHandle = handle;
-        try { await kvSet(SYNC_HANDLE_KEY, handle); } catch (e) { console.warn('Handle save failed:', e); }
+    }
+    out.sort((a, b) => a.file.lastModified - b.file.lastModified);
+    return out;
+}
+
+async function writeMainSyncFile(dir) {
+    const { blob, payload } = await buildBackupBlob();
+    const fileHandle = await dir.getFileHandle(SYNC_FILE_NAME, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    setLastBackupAt(payload.exportedAt);
+}
+
+// 読み込み済みのスマホのファイル・重複ファイルを片付ける
+async function removeExtraSyncFiles(dir, files) {
+    let n = 0;
+    for (const f of files) {
+        if (f.name === SYNC_FILE_NAME) continue;
+        try {
+            await dir.removeEntry(f.name);
+            n++;
+        } catch (e) {
+            console.warn('Remove failed:', f.name, e);
+        }
+    }
+    return n;
+}
+
+async function pickSyncFolder() {
+    try {
+        const handle = await window.showDirectoryPicker({ id: 'revisit-sync', mode: 'readwrite' });
+        syncDirHandle = handle;
+        try { await kvSet(SYNC_DIR_KEY, handle); } catch (e) { console.warn('Handle save failed:', e); }
         renderSyncControls();
-        await syncWithFile(createNew ? 'write' : 'both');
+        showToast(`同期フォルダ「${handle.name}」を設定しました。「同期する」で同期できます`, 'success');
     } catch (err) {
         if (err.name !== 'AbortError') {
             console.error(err);
-            showToast('ファイルを選べませんでした', 'error');
+            showToast('このフォルダは選べませんでした。OneDriveの中に専用のフォルダを作って選んでください', 'error');
         }
     }
 }
@@ -2371,10 +2403,10 @@ function setSyncBusy(busy, label) {
     document.getElementById('btn-sync-both-text').textContent = busy ? (label || '同期中...') : '同期する';
 }
 
-// mode: 'both'（読み込み→統合→保存） | 'read' | 'write'
+// mode: 'both'（読み込み→統合→保存→片付け） | 'read' | 'write'
 async function syncWithFile(mode = 'both') {
     if (syncBusy) return;
-    if (!syncFileHandle) return pickSyncFile(false);
+    if (!syncDirHandle) return pickSyncFolder();
     if (mode === 'write' && records.length === 0) {
         showToast('記録が無いため保存しませんでした（ファイルの中身を守るため）', 'warning');
         return;
@@ -2383,40 +2415,45 @@ async function syncWithFile(mode = 'both') {
     syncBusy = true;
     setSyncBusy(true);
     try {
-        if (!(await ensureHandlePermission(syncFileHandle))) {
-            showToast('ファイルへのアクセスが許可されませんでした', 'warning');
+        if (!(await ensureHandlePermission(syncDirHandle))) {
+            showToast('フォルダへのアクセスが許可されませんでした', 'warning');
             return;
         }
 
-        let stats = null;
+        const total = { added: 0, updated: 0, removed: 0, photoOk: 0 };
+        let files = [];
+        const bad = [];
         if (mode !== 'write') {
             setSyncBusy(true, '読み込み中...');
-            const file = await syncFileHandle.getFile();
-            if (file.size > 0) {
-                stats = await applyBackupData(parseBackupText(await file.text()));
+            files = await listSyncFiles(syncDirHandle);
+            for (const f of files) {
+                if (f.file.size === 0) continue;
+                try {
+                    const st = await applyBackupData(parseBackupText(await f.file.text()));
+                    Object.keys(total).forEach(k => { total[k] += st[k] || 0; });
+                } catch (e) {
+                    console.warn('Skip file:', f.name, e);
+                    bad.push(f.name);
+                }
             }
         }
         if (mode !== 'read') {
             setSyncBusy(true, '保存中...');
-            const { blob, payload } = await buildBackupBlob();
-            const writable = await syncFileHandle.createWritable();
-            await writable.write(blob);
-            await writable.close();
-            setLastBackupAt(payload.exportedAt);
+            await writeMainSyncFile(syncDirHandle);
+            if (mode === 'both') await removeExtraSyncFiles(syncDirHandle, files.filter(f => !bad.includes(f.name)));
         }
         setLastSyncAt(new Date().toISOString());
 
         const msg = mode === 'write' ? '同期ファイルに保存しました'
-            : mode === 'read' ? `読み込みました（${syncResultMessage(stats)}）`
-            : `同期しました（${syncResultMessage(stats)}）`;
+            : mode === 'read' ? `読み込みました（${syncResultMessage(total)}）`
+            : `同期しました（${syncResultMessage(total)}）`;
         showToast(msg, 'success');
+        if (bad.length) showToast(`読めないファイルがありました：${bad.join('、')}`, 'warning');
     } catch (err) {
         console.error('Sync error:', err);
         if (err.name === 'NotFoundError') {
-            syncFileHandle = null;
-            showToast('同期ファイルが見つかりません。選び直してください', 'error');
-        } else if (err.message === 'NOT_BACKUP' || err instanceof SyntaxError) {
-            showToast('選んだファイルはこのアプリの同期ファイルではありません', 'error');
+            syncDirHandle = null;
+            showToast('同期フォルダが見つかりません。選び直してください', 'error');
         } else {
             showToast('同期できませんでした', 'error');
         }
@@ -2453,20 +2490,23 @@ async function saveSyncFileMobile() {
     text.textContent = '準備中...';
     try {
         const { blob, payload } = await buildBackupBlob();
-        const saved = await shareOrDownloadFile(blob, SYNC_FILE_NAME, 'application/json');
+        // 毎回、日時入りの新しい名前で保存（iPhoneは同じ名前への「置き換え」ができないことがあるため）
+        const d = new Date();
+        const fileName = `${SYNC_PREFIX}_スマホ_${toYMD(d).replace(/-/g, '')}_${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}.json`;
+        const saved = await shareOrDownloadFile(blob, fileName, 'application/json');
         if (saved) {
             setLastBackupAt(payload.exportedAt);
             setLastSyncAt(payload.exportedAt);
             renderBackupReminder();
             refreshDataStats();
-            showToast('同期ファイルを書き出しました', 'success');
+            showToast('同期フォルダ用のファイルを書き出しました', 'success');
         }
     } catch (err) {
         console.error('Sync save error:', err);
         showToast('同期ファイルを作れませんでした', 'error');
     } finally {
         btn.disabled = false;
-        text.textContent = '同期ファイルに保存';
+        text.textContent = '同期フォルダに保存';
     }
 }
 

@@ -6,7 +6,7 @@
  * - 住所検索などのAPI：キャッシュしない
  * アプリを更新したら APP_VERSION を変えてください。
  */
-const APP_VERSION = '2026-12-26-v9';
+const APP_VERSION = '2026-12-26-v10';
 const APP_CACHE = `revisit-app-${APP_VERSION}`;
 const CDN_CACHE = 'revisit-cdn-v1';
 const TILE_CACHE = 'revisit-tiles-v1';
